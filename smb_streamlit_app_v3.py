@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""smb_streamlit_app_v1_2.py
+"""smb_streamlit_app_v1.py
 
-Sports Model Bot (SMB) - Streamlit App (V1.2)
+Sports Model Bot (SMB) - Streamlit App (V1)
 
-Design goals (V1.2)
+Design goals (V1)
 - One entrypoint (this file) that replaces the many one-off scripts.
 - Covers as the sole odds ingest.
 - Leagues: NFL, NBA, NCAAB, NCAAF, NHL
@@ -14,7 +14,7 @@ Design goals (V1.2)
 
 Run:
   python -m pip install -U streamlit requests beautifulsoup4 pandas python-dateutil
-  streamlit run smb_streamlit_app_v1_2.py
+  streamlit run smb_streamlit_app_v1.py
 
 Notes
 - Scraping depends on public HTML and can break if sites change.
@@ -89,50 +89,6 @@ def _get_chicago_tz():
 TZ_MODE, CHICAGO_TZ = _get_chicago_tz()
 
 
-
-def _get_et_tz():
-    """Best-effort US/Eastern timezone handle."""
-    try:
-        from zoneinfo import ZoneInfo  # type: ignore
-
-        return ("zoneinfo", ZoneInfo("America/New_York"))
-    except Exception:
-        pass
-
-    try:
-        from backports.zoneinfo import ZoneInfo  # type: ignore
-
-        return ("backports.zoneinfo", ZoneInfo("America/New_York"))
-    except Exception:
-        pass
-
-    try:
-        import pytz  # type: ignore
-
-        return ("pytz", pytz.timezone("America/New_York"))
-    except Exception:
-        return ("naive", None)
-
-
-ET_MODE, ET_TZ = _get_et_tz()
-
-def now_local_dt() -> datetime:
-    """Return best-effort Chicago-local datetime (aware if possible)."""
-    if CHICAGO_TZ is None:
-        return datetime.now()
-    try:
-        return datetime.now(CHICAGO_TZ)  # type: ignore[arg-type]
-    except Exception:
-        try:
-            dt = datetime.now()
-            # pytz localize
-            if hasattr(CHICAGO_TZ, 'localize'):
-                dt = CHICAGO_TZ.localize(dt)  # type: ignore[attr-defined]
-            return dt
-        except Exception:
-            return datetime.now()
-
-
 def now_local_iso() -> str:
     if CHICAGO_TZ is None:
         return datetime.now().replace(microsecond=0).isoformat()
@@ -157,23 +113,6 @@ def parse_iso_datetime(s: str) -> Optional[datetime]:
             return dtparser.parse(s)
         except Exception:
             return None
-
-
-def dt_to_local_naive(dt: datetime) -> datetime:
-    """Convert a datetime to Chicago-local *naive* for safe date/started comparisons.
-
-    - If dt is timezone-aware, convert to America/Chicago when possible, then drop tzinfo.
-    - If dt is naive, treat it as already-local and return as-is.
-    """
-    try:
-        if dt.tzinfo is not None and CHICAGO_TZ is not None:
-            try:
-                dt = dt.astimezone(CHICAGO_TZ)  # type: ignore[arg-type]
-            except Exception:
-                pass
-        return dt.replace(tzinfo=None)
-    except Exception:
-        return dt
 
 
 # =====================================================
@@ -265,8 +204,11 @@ class ModelRow:
 # Covers scraping (consolidated)
 # =====================================================
 
-SCRAPE_DEBUG: Dict[str, Dict[str, Any]] = {}
+# =====================================================
+# Covers scraping (consolidated)
+# =====================================================
 
+SCRAPE_DEBUG: Dict[str, Dict[str, Any]] = {}
 
 DEFAULT_HEADERS = {
     "User-Agent": (
@@ -280,43 +222,34 @@ REQUEST_TIMEOUT_S = 25
 SLEEP_BETWEEN_PAGES_S = 1.0
 COVERS_BASE = "https://www.covers.com"
 
-BOOK_SLUG_RE = re.compile(r"/sportsbooks/(?P<slug>[a-z0-9-]+)\.(?:svg|png|webp)", re.IGNORECASE)
+# Covers logo URLs look like: /sportsbooks/draftkings.svg (sometimes png/webp, sometimes with querystrings)
+BOOK_SLUG_RE = re.compile(r"/sportsbooks/(?P<slug>[a-z0-9-]+)\.(?:svg|png|webp)(?:\?.*?)?(?:\s|,|$)", re.IGNORECASE)
 
-# Total: "o46.5 -110" | "u 46.5 -110" | "O 46.5 -110"
+# Odds tokens show up in a lot of slightly different formats across leagues/pages.
+# We accept:
+# - Totals: "O233.5 -110", "O 233.5 -110", "O233.5-110", "Over 233.5 -110"
+# - Spreads: "-3.5 -110", "-3.5-110", "PK -110"
+# - ML: "-135", "+120", "EVEN"
 TOTAL_TOKEN_RE = re.compile(
-    r"^(?P<ou>[ouOU])\s*(?P<total>\d+(?:\.\d+)?)\s+(?P<odds>[-+]\d+|EVEN)$",
+    r"^(?P<ou>(?:[ouOU]|OVER|UNDER))\s*(?P<total>\d+(?:\.\d+)?)\s*(?P<odds>[-+]\d+|EVEN)$",
     re.IGNORECASE,
 )
 
-# Spread: "+3.5 -110" | "-1.5 -105" | "PK -110"
 SPREAD_TOKEN_RE = re.compile(
-    r"^(?P<line>(?:PK|[+-]?\d+(?:\.\d+)?))\s+(?P<odds>[-+]\d+|EVEN)$",
+    r"^(?P<line>(?:PK|[+-]?\d+(?:\.\d+)?))\s*(?P<odds>[-+]\d+|EVEN)$",
     re.IGNORECASE,
 )
 
-# ML: "+120" | "-140" | "EVEN"
 ML_TOKEN_RE = re.compile(r"^(?P<odds>[-+]\d+|EVEN)$", re.IGNORECASE)
 
 HEADER_AWAY_HOME_RE = re.compile(r"^(?P<away>.+?)\s+@\s+(?P<home>.+?)\s+Odds\b", re.IGNORECASE)
 TITLE_VS_RE = re.compile(r"^(?P<a>.+?)\s+vs\s+(?P<b>.+?)\s+Odds\b", re.IGNORECASE)
 
-# Best-effort start time parsing from matchup page text
+# Best-effort start time parsing from matchup page text (kept intentionally light)
 START_TIME_RE = re.compile(
-    r"\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)?\s*\w{3,9}\s+\d{1,2},\s+\d{4}\s+\d{1,2}:\d{2}\s*(?:AM|PM)(?:\s*(?:ET|EST|EDT))?\b",
+    r"\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)?\s*\w{3,9}\s+\d{1,2},\s+\d{4}\s+\d{1,2}:\d{2}\s*(?:AM|PM)\b",
     re.IGNORECASE,
 )
-
-
-ISO_DT_RE = re.compile(
-    r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\b"
-)
-STARTDATE_RE = re.compile(r'"startDate"\s*:\s*"([^"]+)"', re.IGNORECASE)
-MDY_SLASH_RE = re.compile(r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\s+\d{1,2}:\d{2}\s*(?:AM|PM)\b", re.IGNORECASE)
-MONTH_DAY_TIME_FLEX_RE = re.compile(
-    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}(?:,\s*\d{4})?\s*[^0-9A-Za-z]{0,5}\d{1,2}:\d{2}\s*(?:AM|PM)(?:\s*(?:ET|EST|EDT))?\b",
-    re.IGNORECASE,
-)
-
 
 
 @dataclass(frozen=True)
@@ -334,156 +267,6 @@ LEAGUE_CONFIGS: Dict[str, LeagueConfig] = {
     "NHL": LeagueConfig("NHL", "https://www.covers.com/sport/hockey/nhl/odds", re.compile(r"/sport/hockey/nhl/matchup/\d+")),
 }
 
-
-
-@dataclass(frozen=True)
-class MatchupRef:
-    odds_url: str
-    start_time_local_iso: str  # best-effort local (America/Chicago) ISO if known
-    status: str  # scheduled | live | final | unknown
-
-
-# Covers odds index pages show a "Time (ET)" column with rows like:
-#   "Today, 15:00"  (24h)
-#   "Today, 3:00 PM" (12h)
-#   "FINAL" / "LIVE"
-_IDX_TIME_RE = re.compile(
-    r"\b(?P<label>Today|Tomorrow|Mon|Tue|Wed|Thu|Fri|Sat|Sun),?\s*(?P<h>\d{1,2}):(?P<m>\d{2})(?:\s*(?P<ampm>AM|PM))?\b",
-    re.IGNORECASE,
-)
-
-# Month-day time fallback (if Covers uses explicit dates)
-_MONTH_TIME_RE = re.compile(
-    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2},\s*\d{1,2}:\d{2}\s*(?:AM|PM)\b",
-    re.IGNORECASE,
-)
-
-
-def _to_local_from_et(dt_et: datetime) -> datetime:
-    """Convert an ET datetime to Chicago local as best-effort."""
-    if ET_TZ is None or CHICAGO_TZ is None:
-        return dt_et
-    try:
-        # zoneinfo/backports
-        if dt_et.tzinfo is None:
-            dt_et = dt_et.replace(tzinfo=ET_TZ)  # type: ignore[arg-type]
-        return dt_et.astimezone(CHICAGO_TZ)  # type: ignore[arg-type]
-    except Exception:
-        try:
-            # pytz
-            if hasattr(ET_TZ, 'localize') and dt_et.tzinfo is None:
-                dt_et = ET_TZ.localize(dt_et)  # type: ignore[attr-defined]
-            return dt_et.astimezone(CHICAGO_TZ)  # type: ignore[arg-type]
-        except Exception:
-            return dt_et
-
-
-def _next_weekday(d: datetime, target_weekday: int) -> datetime:
-    delta = (target_weekday - d.weekday()) % 7
-    return d + timedelta(days=delta)
-
-
-def _parse_index_row_start_time(row_text: str) -> tuple:
-    """Parse a Covers odds-index row text -> (start_time_local_iso, status)."""
-    t = _clean(row_text)
-    up = t.upper()
-    if 'FINAL' in up:
-        return ('', 'final')
-    if 'LIVE' in up:
-        return ('', 'live')
-
-    m = _IDX_TIME_RE.search(t)
-    if m:
-        label = m.group('label').lower()
-        h = int(m.group('h'))
-        minute = int(m.group('m'))
-        ampm = (m.group('ampm') or '').upper().strip()
-        if ampm:
-            if h == 12:
-                h = 0
-            if ampm == 'PM':
-                h += 12
-
-        # Use "now" in ET as the base date for Today/Tomorrow/weekday labels.
-        now_et = datetime.now() if ET_TZ is None else datetime.now(ET_TZ).replace(tzinfo=None)
-        base_date = now_et.date()
-
-        if label == 'today':
-            d = base_date
-        elif label == 'tomorrow':
-            d = (now_et + timedelta(days=1)).date()
-        else:
-            wd_map = {'mon': 0, 'tue': 1, 'wed': 2, 'thu': 3, 'fri': 4, 'sat': 5, 'sun': 6}
-            wd = wd_map.get(label[:3], now_et.weekday())
-            d = _next_weekday(now_et, wd).date()
-
-        dt_et = datetime(d.year, d.month, d.day, h, minute, 0)
-        dt_local = _to_local_from_et(dt_et)
-        return (dt_local.replace(microsecond=0).isoformat(), 'scheduled')
-
-    # fallback: explicit month/day time
-    m2 = _MONTH_TIME_RE.search(t)
-    if m2:
-        try:
-            now_et = datetime.now() if ET_TZ is None else datetime.now(ET_TZ).replace(tzinfo=None)
-            # parse without year, then inject current year
-            dt_guess = dtparser.parse(m2.group(0), default=now_et)
-            # dt_guess is naive; assume ET
-            dt_et = dt_guess.replace(year=now_et.year)
-            dt_local = _to_local_from_et(dt_et)
-            return (dt_local.replace(microsecond=0).isoformat(), 'scheduled')
-        except Exception:
-            pass
-
-    return ('', 'unknown')
-
-
-def discover_matchups(session: requests.Session, cfg: LeagueConfig, max_games: int = 200) -> List[MatchupRef]:
-    """Discover matchup odds URLs from the Covers league odds index page.
-
-    IMPORTANT: We only accept anchors whose visible text is 'Matchup'. This avoids pulling in
-    old matchup links from other page areas.
-    """
-    html = safe_get(session, cfg.odds_index_url)
-    soup = BeautifulSoup(html, 'html.parser')
-
-    seen: set = set()
-    out: List[MatchupRef] = []
-
-    for a in soup.find_all('a', href=True):
-        txt_anchor = _clean(a.get_text(' ', strip=True)).lower()
-        if 'matchup' not in txt_anchor:
-            continue
-        href = a.get('href') or ''
-        m = cfg.matchup_base_re.search(href)
-        if not m:
-            continue
-        base = m.group(0)
-        odds_url = f"{COVERS_BASE}{base}/odds"
-        if odds_url in seen:
-            continue
-
-        row_txt = ''
-        node = a
-        for _ in range(12):
-            if not getattr(node, 'parent', None):
-                break
-            node = node.parent
-            if not node:
-                break
-            txt = _clean(node.get_text(' ', strip=True))
-            if _IDX_TIME_RE.search(txt) or _MONTH_TIME_RE.search(txt) or ('FINAL' in txt.upper()) or ('LIVE' in txt.upper()):
-                row_txt = txt
-                break
-
-        start_iso, status = _parse_index_row_start_time(row_txt)
-        out.append(MatchupRef(odds_url=odds_url, start_time_local_iso=start_iso, status=status))
-        seen.add(odds_url)
-
-        if len(out) >= max_games:
-            break
-
-    return out
 
 def normalize_book_slug(slug: str) -> str:
     s = (slug or "").lower().strip()
@@ -507,7 +290,11 @@ def parse_american_odds(token: str) -> int:
 
 
 def _clean(text: str) -> str:
-    return " ".join((text or "").replace("\xa0", " ").split()).strip()
+    # normalize a few common unicode variations that show up in odds pages
+    s = (text or "").replace("\xa0", " ")
+    s = s.replace("−", "-")  # unicode minus to hyphen-minus
+    s = s.replace("½", ".5").replace("¼", ".25").replace("¾", ".75")
+    return " ".join(s.split()).strip()
 
 
 def fmt_signed(x: float) -> str:
@@ -525,6 +312,7 @@ def safe_get(session: requests.Session, url: str) -> str:
 
 
 def discover_matchup_urls(session: requests.Session, cfg: LeagueConfig, max_games: int = 200) -> List[str]:
+    """Find matchup odds URLs off the league index page."""
     html = safe_get(session, cfg.odds_index_url)
     soup = BeautifulSoup(html, "html.parser")
     seen: set = set()
@@ -566,238 +354,283 @@ def parse_game_teams(soup: BeautifulSoup) -> Tuple[Optional[str], Optional[str]]
     return (None, None)
 
 
-
 def parse_start_time_best_effort(soup: BeautifulSoup) -> str:
-    """Best-effort extraction of game start time (convert ET -> America/Chicago).
+    """Best-effort extraction. Returns ISO string or empty."""
+    text = _clean(soup.get_text(" ", strip=True))
+    m = START_TIME_RE.search(text)
+    if not m:
+        return ""
+    try:
+        dt = dtparser.parse(m.group(0))
+        return dt.replace(microsecond=0).isoformat()
+    except Exception:
+        return ""
 
-    Covers markup varies by league. This function tries multiple sources, in order:
 
-    1) <time datetime="..."> attributes (often ISO with offset)
-    2) JSON-LD (application/ld+json) with startDate
-    3) Embedded scripts containing "startDate": "..."
-    4) ISO datetime tokens in raw HTML
-    5) Visible text patterns (month/day/time, Today, etc.)
+def _collect_sportsbook_fields_from_img(img: Any) -> str:
+    fields: List[str] = []
+    for k in ("src", "data-src", "data-lazy-src", "data-original", "srcset", "data-srcset"):
+        v = img.get(k)
+        if v:
+            fields.append(str(v))
+    for k in ("alt", "title", "aria-label"):
+        v = img.get(k)
+        if v:
+            fields.append(str(v))
+    return " | ".join(fields)
 
-    Returns ISO string (local time) or empty string.
+
+_BOOK_NAME_FALLBACKS: Dict[str, str] = {
+    "draftkings": "draftkings",
+    "draft kings": "draftkings",
+    "fanduel": "fanduel",
+    "fan duel": "fanduel",
+    "betmgm": "betmgm",
+    "bet mgm": "betmgm",
+    "caesars": "caesars",
+    "bet365": "bet365",
+    "betrivers": "betrivers",
+    "bet rivers": "betrivers",
+    "espn bet": "espnbet",
+    "espnbet": "espnbet",
+    "fanatics": "fanatics",
+    "circa": "circa",
+    "pointsbet": "pointsbet",
+}
+
+
+def _extract_sportsbook_slugs_from_img(img: Any) -> List[str]:
+    joined = _collect_sportsbook_fields_from_img(img)
+    out: List[str] = []
+    for m in BOOK_SLUG_RE.finditer(joined):
+        out.append(normalize_book_slug(m.group("slug")))
+    if out:
+        return out
+
+    # fallback: infer from alt/title if URL pattern isn't present
+    j = joined.lower()
+    for k, v in _BOOK_NAME_FALLBACKS.items():
+        if k in j:
+            out.append(v)
+    return out
+
+
+def _is_token_like(s: str) -> bool:
+    t = _clean(s)
+    if not t or len(t) > 80:
+        return False
+    # common patterns: -110, +120, PK -110, O233.5 -110, Over 233.5-110
+    if ML_TOKEN_RE.match(t):
+        return True
+    if SPREAD_TOKEN_RE.match(t):
+        return True
+    if TOTAL_TOKEN_RE.match(t):
+        return True
+    # sometimes tokens are split into "O", "233.5", "-110" etc.
+    if re.fullmatch(r"[OUou]|OVER|UNDER", t, flags=re.IGNORECASE):
+        return True
+    if re.fullmatch(r"\d+(?:\.\d+)?", t):
+        return True
+    return False
+
+
+def _merge_split_tokens(raw_tokens: List[str]) -> List[str]:
+    """Merge common split patterns into parseable tokens.
+
+    Examples:
+      ["O", "233.5", "-110"] -> ["O233.5-110"]
+      ["-3.5", "-110"] -> ["-3.5-110"]
+      ["PK", "-110"] -> ["PK-110"]
     """
+    toks = [_clean(x) for x in raw_tokens if _clean(x)]
+    out: List[str] = []
+    i = 0
+    while i < len(toks):
+        a = toks[i]
 
-    def _to_local_iso(dt_obj: datetime) -> str:
-        if dt_obj.tzinfo is not None and CHICAGO_TZ is not None:
-            try:
-                dt_obj = dt_obj.astimezone(CHICAGO_TZ)  # type: ignore[arg-type]
-            except Exception:
-                pass
-            return dt_obj.replace(microsecond=0).isoformat()
-
-        # naive -> assume ET
-        if dt_obj.tzinfo is None:
-            dt_local = _to_local_from_et(dt_obj)
-            return dt_local.replace(microsecond=0).isoformat()
-
-        return dt_obj.replace(microsecond=0).isoformat()
-
-    def _parse_raw_token(raw: str) -> str:
-        raw2 = re.sub(r"\b(ET|EST|EDT)\b", "", raw, flags=re.IGNORECASE).strip()
-        # default date context (ET) for missing year
-        if ET_TZ is None:
-            now_et = datetime.now()
-        else:
-            try:
-                now_et = datetime.now(ET_TZ)  # type: ignore[arg-type]
-            except Exception:
-                now_et = datetime.now()
-        default = now_et.replace(tzinfo=None)
-        try:
-            dt_guess = dtparser.parse(raw2, default=default)
-        except Exception:
-            return ""
-
-        # If year missing, dateutil uses default year; keep it.
-        return _to_local_iso(dt_guess)
-
-    # 1) <time datetime="...">
-    try:
-        for t in soup.find_all('time'):
-            dt_attr = t.get('datetime') if hasattr(t, 'get') else None
-            if not dt_attr:
-                continue
-            try:
-                dt_obj = dtparser.parse(str(dt_attr))
-                iso = _to_local_iso(dt_obj)
-                if iso:
-                    return iso
-            except Exception:
-                continue
-    except Exception:
-        pass
-
-    raw_html = ""
-    try:
-        raw_html = str(soup)
-    except Exception:
-        raw_html = ""
-
-    # 2) JSON-LD with startDate
-    try:
-        for s in soup.find_all('script', attrs={'type': re.compile(r'ld\+json', re.IGNORECASE)}):
-            data = s.string or ""
-            if not data:
-                continue
-            try:
-                import json
-                obj = json.loads(data)
-            except Exception:
+        # 3-part totals: O + 233.5 + -110
+        if i + 2 < len(toks) and re.fullmatch(r"(?:[OUou]|OVER|UNDER)", a, flags=re.IGNORECASE):
+            b = toks[i + 1]
+            c = toks[i + 2]
+            if re.fullmatch(r"\d+(?:\.\d+)?", b) and re.fullmatch(r"(?:[-+]\d+|EVEN)", c, flags=re.IGNORECASE):
+                out.append(f"{a}{b}{c}")
+                i += 3
                 continue
 
-            def _walk(o):
-                if isinstance(o, dict):
-                    if 'startDate' in o and isinstance(o['startDate'], str):
-                        yield o['startDate']
-                    for v in o.values():
-                        yield from _walk(v)
-                elif isinstance(o, list):
-                    for it in o:
-                        yield from _walk(it)
+        # 2-part spreads: -3.5 + -110 OR PK + -110
+        if i + 1 < len(toks) and re.fullmatch(r"(?:PK|[+-]?\d+(?:\.\d+)?)", a, flags=re.IGNORECASE):
+            b = toks[i + 1]
+            if re.fullmatch(r"(?:[-+]\d+|EVEN)", b, flags=re.IGNORECASE):
+                out.append(f"{a}{b}")
+                i += 2
+                continue
 
-            for sd in _walk(obj):
-                iso = _parse_raw_token(sd)
-                if iso:
-                    return iso
-    except Exception:
-        pass
+        out.append(a)
+        i += 1
 
-    # 3) startDate in scripts/html
-    try:
-        m = STARTDATE_RE.search(raw_html)
-        if m:
-            iso = _parse_raw_token(m.group(1))
-            if iso:
-                return iso
-    except Exception:
-        pass
-
-    # 4) ISO datetime tokens in raw HTML
-    try:
-        m = ISO_DT_RE.search(raw_html)
-        if m:
-            iso = _parse_raw_token(m.group(0))
-            if iso:
-                return iso
-    except Exception:
-        pass
-
-    # 5) Visible text patterns
-    text = ""
-    try:
-        text = _clean(soup.get_text(" ", strip=True))
-    except Exception:
-        text = ""
-
-    # Strongest month-day-year-time pattern
-    try:
-        m = START_TIME_RE.search(text)
-        if m:
-            iso = _parse_raw_token(m.group(0))
-            if iso:
-                return iso
-    except Exception:
-        pass
-
-    # Flexible month day + time (year optional, punctuation flexible)
-    try:
-        m = MONTH_DAY_TIME_FLEX_RE.search(text)
-        if m:
-            iso = _parse_raw_token(m.group(0))
-            if iso:
-                return iso
-    except Exception:
-        pass
-
-    # Original short month pattern (year usually missing)
-    try:
-        m2 = _MONTH_TIME_RE.search(text)
-        if m2:
-            iso = _parse_raw_token(m2.group(0))
-            if iso:
-                return iso
-    except Exception:
-        pass
-
-    # Numeric date/time fallback (e.g., 1/18/2026 7:00 PM)
-    try:
-        m3 = MDY_SLASH_RE.search(text)
-        if m3:
-            iso = _parse_raw_token(m3.group(0))
-            if iso:
-                return iso
-    except Exception:
-        pass
-
-    return ""
-
-
-
-def find_sportsbook_containers(soup: BeautifulSoup) -> List[Any]:
-    """Return a list of containers (DOM nodes) that represent a single sportsbook row."""
-    containers: List[Any] = []
-    seen_ids: set = set()
-
-    for img in soup.find_all("img", src=True):
-        src = img.get("src") or ""
-        if "/sportsbooks/" not in src:
-            continue
-
-        # find a stable parent container
-        # Covers pages often wrap sportsbook odds row in a "div". We'll climb a few levels.
-        parent = img
-        for _ in range(6):
-            if not parent:
-                break
-            parent = parent.parent
-            if not parent:
-                break
-            # heuristic: container includes multiple anchors (odds)
-            if parent.find_all("a") and len(parent.find_all("a")) >= 2:
-                cid = id(parent)
-                if cid not in seen_ids:
-                    seen_ids.add(cid)
-                    containers.append(parent)
-                break
-
-    return containers
-
-
-def extract_book_from_container(container: Any) -> Optional[str]:
-    # prefer sportsbook logo image
-    for img in container.find_all("img", src=True):
-        src = img.get("src") or ""
-        m = BOOK_SLUG_RE.search(src)
-        if m:
-            return normalize_book_slug(m.group("slug"))
-    return None
+    # de-dup while preserving order
+    seen: set = set()
+    final: List[str] = []
+    for t in out:
+        if t not in seen:
+            seen.add(t)
+            final.append(t)
+    return final
 
 
 def extract_text_tokens(container: Any) -> List[str]:
-    tokens: List[str] = []
+    """Extract short, odds-like tokens from a container.
+
+    NBA/NCAAB pages often split tokens into multiple spans; we pull a lot of small nodes,
+    then merge split patterns.
+    """
+    raw: List[str] = []
+
+    # anchors often contain odds
     for a in container.find_all("a"):
         t = _clean(a.get_text(" ", strip=True))
-        if t:
-            tokens.append(t)
+        if t and _is_token_like(t):
+            raw.append(t)
 
-    if not tokens:
-        # fall back to container text
+    # other small nodes (Covers sometimes uses spans/divs/buttons)
+    for tag in container.find_all(["span", "div", "td", "th", "button"]):
+        t = _clean(tag.get_text(" ", strip=True))
+        if t and _is_token_like(t):
+            raw.append(t)
+
+    if not raw:
         t2 = _clean(container.get_text(" ", strip=True))
-        if t2:
-            tokens = [t2]
+        if t2 and _is_token_like(t2):
+            raw = [t2]
 
-    # de-duplicate while preserving order
-    out: List[str] = []
-    seen: set = set()
+    return _merge_split_tokens(raw)
+
+
+def _count_ml_tokens(tokens: List[str]) -> int:
+    c = 0
     for t in tokens:
-        if t not in seen:
-            seen.add(t)
-            out.append(t)
+        ts = _clean(t)
+        if TOTAL_TOKEN_RE.match(ts) or SPREAD_TOKEN_RE.match(ts):
+            continue
+        if ML_TOKEN_RE.match(ts):
+            c += 1
+    return c
+
+
+def _container_parseability(tokens: List[str]) -> Tuple[bool, bool, bool]:
+    has_total = 0
+    has_spread = 0
+    for t in tokens:
+        ts = _clean(t)
+        if TOTAL_TOKEN_RE.match(ts):
+            has_total += 1
+        if SPREAD_TOKEN_RE.match(ts):
+            has_spread += 1
+
+    ml_count = _count_ml_tokens(tokens)
+
+    totals_ok = has_total >= 2
+    spreads_ok = has_spread >= 2
+    ml_ok = ml_count >= 2
+    return totals_ok, spreads_ok, ml_ok
+
+
+def _distinct_books_in_container(container: Any) -> int:
+    slugs: set = set()
+    for i, img in enumerate(container.find_all("img")):
+        if i > 30:
+            break
+        for s in _extract_sportsbook_slugs_from_img(img):
+            slugs.add(s)
+    return len(slugs)
+
+
+def _pick_best_container_for_img(img: Any, book: str) -> Optional[Any]:
+    """Climb parents and pick a row-ish container for one book."""
+    best = None
+    best_score = -1e9
+    parent = img
+
+    for depth in range(1, 18):
+        if not parent or not getattr(parent, "parent", None):
+            break
+        parent = parent.parent
+        if not parent:
+            break
+
+        tokens = extract_text_tokens(parent)
+        if not tokens:
+            continue
+
+        totals_ok, spreads_ok, ml_ok = _container_parseability(tokens)
+        if not (totals_ok or spreads_ok or ml_ok):
+            continue
+
+        distinct_books = _distinct_books_in_container(parent)
+        token_count = len(tokens)
+
+        score = 0.0
+        if totals_ok:
+            score += 60.0
+        if spreads_ok:
+            score += 60.0
+        if ml_ok:
+            score += 60.0
+
+        # prefer smaller containers
+        if 2 <= token_count <= 12:
+            score += 25.0
+        score -= min(100.0, token_count * 1.8)
+
+        # prefer single-book rows
+        if distinct_books == 1:
+            score += 15.0
+        elif distinct_books >= 2:
+            score -= 12.0 * (distinct_books - 1)
+
+        score -= depth * 1.5
+
+        if score > best_score:
+            best_score = score
+            best = parent
+
+    return best
+
+
+def find_sportsbook_containers(soup: BeautifulSoup) -> List[Tuple[str, Any]]:
+    """Return (book, container) pairs likely representing a sportsbook row.
+
+    This is intentionally heuristic: it anchors on sportsbook logos and then
+    climbs the DOM to find the closest container that contains parseable tokens.
+    """
+    out: List[Tuple[str, Any]] = []
+    seen: set = set()
+
+    for img in soup.find_all("img"):
+        slugs = _extract_sportsbook_slugs_from_img(img)
+        if not slugs:
+            continue
+
+        for book in slugs:
+            container = _pick_best_container_for_img(img, book)
+            if not container:
+                continue
+            key = (book, id(container))
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append((book, container))
+
     return out
+
+
+def extract_book_from_container(container: Any) -> Optional[str]:
+    """Best-effort: find a sportsbook slug inside a container."""
+    for img in container.find_all("img"):
+        slugs = _extract_sportsbook_slugs_from_img(img)
+        if slugs:
+            return slugs[0]
+    return None
 
 
 def parse_market_rows_from_container(
@@ -808,71 +641,55 @@ def parse_market_rows_from_container(
     home: str,
     ts: str,
     start_time: str,
+    book_override: Optional[str] = None,
 ) -> List[OddsRow]:
-    """Parse a sportsbook row container into 0..6 OddsRow (ML 2 + spread 2 + total 2).
-
-    Unlike your older league scrapers, this version DOES NOT early-return.
-    It extracts all market types present in the same container.
-    """
-
-    book = extract_book_from_container(container)
+    """Parse a sportsbook row container into 0..6 OddsRow (ML 2 + spread 2 + total 2)."""
+    book = (book_override or extract_book_from_container(container))
     if not book:
         return []
 
     tokens = extract_text_tokens(container)
-
     out: List[OddsRow] = []
 
     # ---- totals ----
     total_matches: List[Tuple[str, float, int]] = []
     for t in tokens:
-        m = TOTAL_TOKEN_RE.match(t.replace("  ", " ").strip())
+        m = TOTAL_TOKEN_RE.match(_clean(t))
         if not m:
             continue
-        ou = m.group("ou").upper()
+        ou_raw = m.group("ou").upper()
+        ou = "O" if ou_raw.startswith("O") else "U"
         total = float(m.group("total"))
         odds = parse_american_odds(m.group("odds"))
         side = "Over" if ou == "O" else "Under"
         total_matches.append((side, total, odds))
 
     if len(total_matches) >= 2:
-        # keep first Over + first Under, ideally same total
         over = next((x for x in total_matches if x[0] == "Over"), None)
         under = next((x for x in total_matches if x[0] == "Under"), None)
         if over and under:
-            # allow slight mismatch but prefer equality
             total_line = over[1] if over[1] == under[1] else over[1]
             out.append(
                 OddsRow(
-                    book=book,
-                    league=league,
-                    game=game,
-                    market_type="total_full_game",
-                    side="Over",
-                    line=fmt_total(total_line),
-                    odds_american=over[2],
-                    timestamp=ts,
-                    start_time=start_time,
+                    book=book, league=league, game=game,
+                    market_type="total_full_game", side="Over",
+                    line=fmt_total(total_line), odds_american=over[2],
+                    timestamp=ts, start_time=start_time,
                 )
             )
             out.append(
                 OddsRow(
-                    book=book,
-                    league=league,
-                    game=game,
-                    market_type="total_full_game",
-                    side="Under",
-                    line=fmt_total(total_line),
-                    odds_american=under[2],
-                    timestamp=ts,
-                    start_time=start_time,
+                    book=book, league=league, game=game,
+                    market_type="total_full_game", side="Under",
+                    line=fmt_total(total_line), odds_american=under[2],
+                    timestamp=ts, start_time=start_time,
                 )
             )
 
     # ---- spreads ----
     spread_pairs: List[Tuple[float, int]] = []
     for t in tokens:
-        m = SPREAD_TOKEN_RE.match(t.strip())
+        m = SPREAD_TOKEN_RE.match(_clean(t))
         if not m:
             continue
         line_raw = m.group("line").upper()
@@ -881,74 +698,49 @@ def parse_market_rows_from_container(
         spread_pairs.append((line, odds))
 
     if len(spread_pairs) >= 2:
-        # by Covers convention this is usually ordered away then home
         (away_line, away_odds) = spread_pairs[0]
         (home_line, home_odds) = spread_pairs[1]
         out.append(
             OddsRow(
-                book=book,
-                league=league,
-                game=game,
-                market_type="spread_full_game",
-                side=away,
-                line=fmt_signed(away_line),
-                odds_american=away_odds,
-                timestamp=ts,
-                start_time=start_time,
+                book=book, league=league, game=game,
+                market_type="spread_full_game", side=away,
+                line=fmt_signed(away_line), odds_american=away_odds,
+                timestamp=ts, start_time=start_time,
             )
         )
         out.append(
             OddsRow(
-                book=book,
-                league=league,
-                game=game,
-                market_type="spread_full_game",
-                side=home,
-                line=fmt_signed(home_line),
-                odds_american=home_odds,
-                timestamp=ts,
-                start_time=start_time,
+                book=book, league=league, game=game,
+                market_type="spread_full_game", side=home,
+                line=fmt_signed(home_line), odds_american=home_odds,
+                timestamp=ts, start_time=start_time,
             )
         )
 
     # ---- moneyline ----
-    # ML tokens are typically standalone odds; if we already parsed totals/spreads,
-    # we still might see ML odds in this container.
     ml_odds: List[int] = []
     for t in tokens:
-        m = ML_TOKEN_RE.match(t.strip())
+        ts2 = _clean(t)
+        m = ML_TOKEN_RE.match(ts2)
         if not m:
             continue
-        # skip tokens that look like a spread (e.g., "+3.5") or totals (e.g., "O46.5 -110")
-        if TOTAL_TOKEN_RE.match(t.strip()) or SPREAD_TOKEN_RE.match(t.strip()):
+        if TOTAL_TOKEN_RE.match(ts2) or SPREAD_TOKEN_RE.match(ts2):
             continue
         ml_odds.append(parse_american_odds(m.group("odds")))
 
     if len(ml_odds) >= 2:
         out.append(
             OddsRow(
-                book=book,
-                league=league,
-                game=game,
-                market_type="moneyline_full_game",
-                side=away,
-                line="ML",
-                odds_american=ml_odds[0],
-                timestamp=ts,
-                start_time=start_time,
+                book=book, league=league, game=game,
+                market_type="moneyline_full_game", side=away, line="ML",
+                odds_american=ml_odds[0], timestamp=ts, start_time=start_time,
             )
         )
         out.append(
             OddsRow(
-                book=book,
-                league=league,
-                game=game,
-                market_type="moneyline_full_game",
-                side=home,
-                line="ML",
-                odds_american=ml_odds[1],
-                timestamp=ts,
-                start_time=start_time,
+                book=book, league=league, game=game,
+                market_type="moneyline_full_game", side=home, line="ML",
+                odds_american=ml_odds[1], timestamp=ts, start_time=start_time,
             )
         )
 
@@ -959,163 +751,66 @@ def scrape_covers_league(
     league: str,
     max_games: int = 60,
     sleep_s: float = SLEEP_BETWEEN_PAGES_S,
-    scan_date_local: Optional[datetime] = None,
-    exclude_started: bool = True,
-    include_unknown_start_time: bool = False,
 ) -> List[OddsRow]:
-    """Scrape a league from Covers.
-
-    Filtering (V1.1)
-    - Only keeps matchups whose index-row time parses to `scan_date_local.date()` when provided.
-    - Excludes LIVE/FINAL.
-    - Excludes already-started games when `exclude_started=True`.
-    - Fails closed on unknown start times unless `include_unknown_start_time=True`.
-    """
+    """Scrape a single league from Covers. Returns a de-duped list of OddsRow."""
     cfg = LEAGUE_CONFIGS[league]
     rows: List[OddsRow] = []
 
-    # Debug counters (per-league)
     debug = {
-        'league': league,
-        'index_url': LEAGUE_CONFIGS[league].odds_index_url,
-        'matchup_refs': 0,
-        'filtered_matchups': 0,
-        'needs_page_time': 0,
-        'page_time_parsed': 0,
-        'page_time_failed': 0,
-        'rows_emitted': 0,
-        'http_errors': 0,
+        "league": league,
+        "index_url": cfg.odds_index_url,
+        "matchup_urls": 0,
+        "pages_fetched": 0,
+        "sportsbook_logo_hits": 0,
+        "containers_found": 0,
+        "rows_emitted_raw": 0,
+        "rows_emitted_dedup": 0,
+        "http_errors": 0,
     }
 
-    # interpret scan_date_local as local datetime; only date part is used.
-    target_date = scan_date_local.date() if scan_date_local is not None else None
-
-    # local "now" for started-game filtering
-    if CHICAGO_TZ is None:
-        now_local = datetime.now()
-    else:
-        try:
-            now_local = datetime.now(CHICAGO_TZ)  # type: ignore[arg-type]
-        except Exception:
-            now_local = datetime.now()
-
     with requests.Session() as session:
-        # Cache matchup pages to avoid double-fetch when we need page-based start times
-        page_cache: Dict[str, str] = {}
+        matchup_urls = discover_matchup_urls(session, cfg, max_games=max_games)
+        debug["matchup_urls"] = len(matchup_urls)
 
-        matchup_refs = discover_matchups(session, cfg, max_games=max_games)
-        debug['matchup_refs'] = len(matchup_refs)
-
-        # Fallback: if index discovery returns nothing (common when Covers changes button text)
-        if not matchup_refs:
-            urls = discover_matchup_urls(session, cfg, max_games=max_games)
-            matchup_refs = [MatchupRef(odds_url=u, start_time_local_iso='', status='unknown') for u in urls]
-            debug['matchup_refs'] = len(matchup_refs)
-
-        # Pre-filter matchups before scraping books. If start time is missing on the index,
-        # we resolve it from the matchup page (slower but far more robust across leagues).
-        filtered: List[MatchupRef] = []
-        needs_page_time: List[MatchupRef] = []
-
-        now_local_naive = dt_to_local_naive(now_local)
-
-        # First pass: use index start times when available
-        for ref in matchup_refs:
-            if ref.status in ('final', 'live'):
-                continue
-
-            if not ref.start_time_local_iso:
-                needs_page_time.append(ref)
-                continue
-
-            dt = parse_iso_datetime(ref.start_time_local_iso)
-            if not dt:
-                needs_page_time.append(ref)
-                continue
-
-            dt_n = dt_to_local_naive(dt)
-
-            if target_date is not None and dt_n.date() != target_date:
-                continue
-
-            if exclude_started and dt_n <= now_local_naive:
-                continue
-
-            filtered.append(ref)
-
-        debug['needs_page_time'] = len(needs_page_time)
-
-        # Second pass: resolve missing start times by fetching matchup pages
-        if needs_page_time:
-            for ref in needs_page_time:
-                start_iso = ''
-                try:
-                    html = page_cache.get(ref.odds_url) or safe_get(session, ref.odds_url)
-                    page_cache[ref.odds_url] = html
-                    soup = BeautifulSoup(html, 'html.parser')
-                    start_iso = parse_start_time_best_effort(soup)
-                except Exception:
-                    debug['http_errors'] += 1
-                    start_iso = ''
-
-                if not start_iso:
-                    debug['page_time_failed'] += 1
-                    if include_unknown_start_time or target_date is None:
-                        filtered.append(ref)
-                    continue
-
-                debug['page_time_parsed'] += 1
-
-                dt = parse_iso_datetime(start_iso)
-                if not dt:
-                    if include_unknown_start_time or target_date is None:
-                        filtered.append(MatchupRef(odds_url=ref.odds_url, start_time_local_iso=start_iso, status=ref.status))
-                    continue
-
-                dt_n = dt_to_local_naive(dt)
-
-                if target_date is not None and dt_n.date() != target_date:
-                    continue
-
-                if exclude_started and dt_n <= now_local_naive:
-                    continue
-
-                filtered.append(MatchupRef(odds_url=ref.odds_url, start_time_local_iso=start_iso, status=ref.status))
-
-        # de-dup by odds_url
-        seen_urls: set = set()
-        filtered2: List[MatchupRef] = []
-        for ref in filtered:
-            if ref.odds_url in seen_urls:
-                continue
-            seen_urls.add(ref.odds_url)
-            filtered2.append(ref)
-        filtered = filtered2
-
-        debug['filtered_matchups'] = len(filtered)
-
-        for i, ref in enumerate(filtered, start=1):
-            url = ref.odds_url
+        for i, url in enumerate(matchup_urls, start=1):
             try:
-                html = page_cache.get(url) or safe_get(session, url)
-                page_cache[url] = html
-                soup = BeautifulSoup(html, 'html.parser')
+                html = safe_get(session, url)
+                debug["pages_fetched"] += 1
+                soup = BeautifulSoup(html, "html.parser")
+
+                # count sportsbook images seen (rough signal that the page loaded the odds table)
+                try:
+                    debug["sportsbook_logo_hits"] += sum(
+                        len(_extract_sportsbook_slugs_from_img(img)) for img in soup.find_all("img")
+                    )
+                except Exception:
+                    pass
+
                 away, home = parse_game_teams(soup)
                 if not away or not home:
                     continue
+
                 game = f"{away} @ {home}"
                 ts = now_local_iso()
-                start_time = ref.start_time_local_iso or parse_start_time_best_effort(soup)
+                start_time = parse_start_time_best_effort(soup)
 
-                for container in find_sportsbook_containers(soup):
-                    rows.extend(parse_market_rows_from_container(container, league, game, away, home, ts, start_time))
+                pairs = find_sportsbook_containers(soup)
+                debug["containers_found"] += len(pairs)
+
+                for book, container in pairs:
+                    rows.extend(
+                        parse_market_rows_from_container(
+                            container, league, game, away, home, ts, start_time, book_override=book
+                        )
+                    )
 
             except Exception:
-                pass
+                debug["http_errors"] += 1
 
-            if sleep_s > 0 and i < len(filtered):
+            if sleep_s > 0 and i < len(matchup_urls):
                 time.sleep(sleep_s)
 
+    debug["rows_emitted_raw"] = len(rows)
 
     # de-dup exact rows
     seen: set = set()
@@ -1127,12 +822,10 @@ def scrape_covers_league(
         seen.add(key)
         out.append(r)
 
-    debug['rows_emitted'] = len(out)
+    debug["rows_emitted_dedup"] = len(out)
     SCRAPE_DEBUG[league] = debug
 
     return out
-
-
 # =====================================================
 # Storage
 # =====================================================
@@ -1265,65 +958,20 @@ def save_settings(s: Dict[str, Any]) -> None:
 
 REQUIRED_MODEL_COLS = ["league", "game", "market_type", "side", "line", "p_true"]
 
-# Optional columns the app will preserve if present.
-# - confidence: 0..1
-# - key_drivers: short text
-# - news_flags: short text
-# - catalyst: short text; if present, may allow a larger market-disagreement cap
-# - notes: short text
-OPTIONAL_MODEL_COLS = ["confidence", "key_drivers", "news_flags", "catalyst", "notes"]
-
 
 def read_model_csv(path: str) -> pd.DataFrame:
-    """Read an uploaded model CSV.
-
-    Required columns:
-      league, game, market_type, side, line, p_true
-
-    Notes:
-    - Additional columns are preserved (OPTIONAL_MODEL_COLS + any others), but only the required
-      columns are needed for joining.
-    - Multiple rows per game/market/side are allowed as long as `line` differs (line ladder).
-    """
     if not path or not os.path.exists(path):
         return pd.DataFrame(columns=REQUIRED_MODEL_COLS)
-
     df = pd.read_csv(path)
     for c in REQUIRED_MODEL_COLS:
         if c not in df.columns:
             return pd.DataFrame(columns=REQUIRED_MODEL_COLS)
-
     df = df.copy()
-
-    # normalize + coerce p_true
     df["p_true"] = pd.to_numeric(df["p_true"], errors="coerce")
     df = df.dropna(subset=["p_true"])
-
-    # allow users to accidentally paste percent-like values; treat >1 as percent
-    def _norm_p(x: float) -> float:
-        try:
-            v = float(x)
-        except Exception:
-            return float('nan')
-        if v > 1.0:
-            v = v / 100.0
-        return v
-
-    df["p_true"] = df["p_true"].apply(_norm_p)
-    df = df.dropna(subset=["p_true"])
     df["p_true"] = df["p_true"].astype(float).clip(0.001, 0.999)
-
     for c in ["league", "game", "market_type", "side", "line"]:
         df[c] = df[c].astype(str)
-
-    # optional cols type cleanup
-    if "confidence" in df.columns:
-        df["confidence"] = pd.to_numeric(df["confidence"], errors="coerce").clip(0.0, 1.0)
-
-    for c in ["key_drivers", "news_flags", "catalyst", "notes"]:
-        if c in df.columns:
-            df[c] = df[c].astype(str)
-
     return df
 
 
@@ -1462,35 +1110,27 @@ def build_market_anchor_ptrue(
     odds_df_canonical: pd.DataFrame,
     anchor_books: List[str],
 ) -> pd.DataFrame:
-    """Compute market no-vig (devigged) consensus probabilities.
+    """Compute market no-vig p_true from sportsbook prices.
 
-    Output columns (per side):
-      league, game, market_type, side, line,
-      p_true_mkt, p_mkt_std, p_mkt_min, p_mkt_max,
-      anchor_books_used, books_used_n, hold_avg
+    Output rows:
+      league, game, market_type, side, line, p_true_mkt, anchor_books_used, hold_avg
 
-    Notes:
-    - Requires *both sides* for a given (book, line) to devig.
-    - Aggregates across `anchor_books` when possible; else uses all books.
-    - `p_mkt_std/min/max` are computed across books after devigging.
+    Requires both sides for a given book and line.
+    Aggregates across anchor_books when possible; else uses all books.
     """
-    base_cols = [
-        "league",
-        "game",
-        "market_type",
-        "side",
-        "line",
-        "p_true_mkt",
-        "p_mkt_std",
-        "p_mkt_min",
-        "p_mkt_max",
-        "anchor_books_used",
-        "books_used_n",
-        "hold_avg",
-    ]
-
     if odds_df_canonical.empty:
-        return pd.DataFrame(columns=base_cols)
+        return pd.DataFrame(
+            columns=[
+                "league",
+                "game",
+                "market_type",
+                "side",
+                "line",
+                "p_true_mkt",
+                "anchor_books_used",
+                "hold_avg",
+            ]
+        )
 
     df = odds_df_canonical.copy()
     df["odds_american"] = pd.to_numeric(df["odds_american"], errors="coerce")
@@ -1504,125 +1144,120 @@ def build_market_anchor_ptrue(
     else:
         used_df = df
 
-    # Build devigged per-book probabilities per side
-    side_rows = []
-    hold_rows = []
+    # build two-way pairs per (league, game, market, book, line)
+    rows = []
 
     for (league, game, market_type, book, line), g in used_df.groupby(
         ["league", "game", "market_type", "book", "line"], dropna=False
     ):
-        if len(g) < 2:
-            continue
-
-        g2 = g.drop_duplicates(subset=["side"], keep="first")
-        if market_type in ("moneyline_full_game", "spread_full_game"):
-            sides = list(g2["side"].astype(str))
+        if market_type == "moneyline_full_game" or market_type == "spread_full_game":
+            # sides are team names
+            if len(g) < 2:
+                continue
+            # pick two distinct sides
+            sides = list(g["side"].astype(str))
             if len(set(sides)) < 2:
+                continue
+            # keep first occurrence per side
+            g2 = g.drop_duplicates(subset=["side"], keep="first")
+            if len(g2) < 2:
                 continue
             a_row = g2.iloc[0]
             b_row = g2.iloc[1]
             p_a = american_to_implied_prob(float(a_row["odds_american"]))
             p_b = american_to_implied_prob(float(b_row["odds_american"]))
             p_an, p_bn, hold = devig_two_way(p_a, p_b)
-            side_rows.append({
-                "league": league,
-                "game": game,
-                "market_type": market_type,
-                "line": str(line),
-                "book": str(book),
-                "side": str(a_row["side"]),
-                "p_novig": float(p_an),
-            })
-            side_rows.append({
-                "league": league,
-                "game": game,
-                "market_type": market_type,
-                "line": str(line),
-                "book": str(book),
-                "side": str(b_row["side"]),
-                "p_novig": float(p_bn),
-            })
-            hold_rows.append({
-                "league": league,
-                "game": game,
-                "market_type": market_type,
-                "line": str(line),
-                "book": str(book),
-                "hold": float(hold),
-            })
+            rows.append(
+                {
+                    "league": league,
+                    "game": game,
+                    "market_type": market_type,
+                    "line": str(line),
+                    "book": str(book),
+                    "side_a": str(a_row["side"]),
+                    "p_a": p_an,
+                    "side_b": str(b_row["side"]),
+                    "p_b": p_bn,
+                    "hold": hold,
+                }
+            )
 
         elif market_type == "total_full_game":
-            sides = set(g2["side"].astype(str))
-            if sides != {"Over", "Under"}:
+            if len(g) < 2:
+                continue
+            g2 = g.drop_duplicates(subset=["side"], keep="first")
+            if set(g2["side"].astype(str)) != {"Over", "Under"}:
                 continue
             over = g2[g2["side"].astype(str) == "Over"].iloc[0]
             under = g2[g2["side"].astype(str) == "Under"].iloc[0]
             p_o = american_to_implied_prob(float(over["odds_american"]))
             p_u = american_to_implied_prob(float(under["odds_american"]))
             p_on, p_un, hold = devig_two_way(p_o, p_u)
-            side_rows.append({
-                "league": league,
-                "game": game,
-                "market_type": market_type,
-                "line": str(line),
-                "book": str(book),
-                "side": "Over",
-                "p_novig": float(p_on),
-            })
-            side_rows.append({
-                "league": league,
-                "game": game,
-                "market_type": market_type,
-                "line": str(line),
-                "book": str(book),
-                "side": "Under",
-                "p_novig": float(p_un),
-            })
-            hold_rows.append({
-                "league": league,
-                "game": game,
-                "market_type": market_type,
-                "line": str(line),
-                "book": str(book),
-                "hold": float(hold),
-            })
+            rows.append(
+                {
+                    "league": league,
+                    "game": game,
+                    "market_type": market_type,
+                    "line": str(line),
+                    "book": str(book),
+                    "side_a": "Over",
+                    "p_a": p_on,
+                    "side_b": "Under",
+                    "p_b": p_un,
+                    "hold": hold,
+                }
+            )
 
-    side_df = pd.DataFrame(side_rows)
-    if side_df.empty:
-        return pd.DataFrame(columns=base_cols)
+    pairs = pd.DataFrame(rows)
+    if pairs.empty:
+        return pd.DataFrame(
+            columns=[
+                "league",
+                "game",
+                "market_type",
+                "side",
+                "line",
+                "p_true_mkt",
+                "anchor_books_used",
+                "hold_avg",
+            ]
+        )
 
-    # aggregate per side
-    def _books_join(x):
-        return ",".join(sorted(set(map(str, x))))
+    # aggregate across books: average p for each side
+    out_rows = []
 
-    agg = side_df.groupby(["league", "game", "market_type", "line", "side"], dropna=False).agg(
-        p_true_mkt=("p_novig", "mean"),
-        p_mkt_std=("p_novig", "std"),
-        p_mkt_min=("p_novig", "min"),
-        p_mkt_max=("p_novig", "max"),
-        anchor_books_used=("book", _books_join),
-        books_used_n=("book", lambda x: len(set(map(str, x)))),
-    ).reset_index()
+    for (league, game, market_type, line), grp in pairs.groupby(["league", "game", "market_type", "line"], dropna=False):
+        # compute weighted average? V1: simple average
+        p_side: Dict[str, List[float]] = {}
+        holds: List[float] = []
+        books_used: List[str] = []
 
-    # std can be NaN when only one book is present
-    agg["p_mkt_std"] = agg["p_mkt_std"].fillna(0.0)
+        for _, r in grp.iterrows():
+            books_used.append(str(r["book"]))
+            holds.append(float(r["hold"]))
+            p_side.setdefault(str(r["side_a"]), []).append(float(r["p_a"]))
+            p_side.setdefault(str(r["side_b"]), []).append(float(r["p_b"]))
 
-    hold_df = pd.DataFrame(hold_rows)
-    if not hold_df.empty:
-        hold_agg = hold_df.groupby(["league", "game", "market_type", "line"], dropna=False).agg(
-            hold_avg=("hold", "mean")
-        ).reset_index()
-        agg = agg.merge(hold_agg, on=["league", "game", "market_type", "line"], how="left")
-    else:
-        agg["hold_avg"] = 0.0
+        hold_avg = float(sum(holds) / len(holds)) if holds else 0.0
+        books_used = sorted(list(set(books_used)))
 
-    # final ordering
-    for c in base_cols:
-        if c not in agg.columns:
-            agg[c] = "" if c in ("anchor_books_used",) else 0.0
+        for side, plist in p_side.items():
+            if not plist:
+                continue
+            out_rows.append(
+                {
+                    "league": league,
+                    "game": game,
+                    "market_type": market_type,
+                    "side": side,
+                    "line": str(line),
+                    "p_true_mkt": float(sum(plist) / len(plist)),
+                    "anchor_books_used": ",".join(books_used),
+                    "hold_avg": hold_avg,
+                }
+            )
 
-    return agg[base_cols]
-
+    return pd.DataFrame(out_rows)
 
 
 # =====================================================
@@ -1683,7 +1318,6 @@ def apply_manual_overrides(
 # =====================================================
 
 
-
 def compute_ev_board(
     odds_df_canonical: pd.DataFrame,
     ptrue_base_df: pd.DataFrame,
@@ -1693,17 +1327,8 @@ def compute_ev_board(
     min_ev_pct: float,
     kelly_cap: float,
     max_age_min: float,
-    market_disagree_cap_pp: float = 6.0,
-    catalyst_cap_mult: float = 2.0,
-    market_disagree_cap_pp_max: float = 12.0,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
-    """Return (all_candidates, plays)
-
-    - p_mkt: market no-vig consensus (anchor)
-    - p_true: p_mkt unless model upload provides p_model
-    - model upload p_true is capped vs p_mkt by `market_disagree_cap_pp` unless a catalyst is present.
-    - manual overrides apply on top (and are not capped).
-    """
+    """Return (all_candidates, plays)"""
 
     if odds_df_canonical.empty:
         return (pd.DataFrame(), pd.DataFrame())
@@ -1730,174 +1355,43 @@ def compute_ev_board(
     # p_book
     df["p_book"] = df["odds_american"].astype(float).apply(american_to_implied_prob)
 
-    # -------------------------
-    # Base p_mkt from market
-    # -------------------------
-
-    if ptrue_base_df is None or ptrue_base_df.empty:
-        df["p_mkt"] = 0.5
+    # base p_true from market
+    base = ptrue_base_df.copy() if not ptrue_base_df.empty else pd.DataFrame()
+    if base.empty:
+        # fallback: use 0.5
         df["p_true"] = 0.5
         df["p_true_source"] = "fallback_0.5"
         df["anchor_books_used"] = ""
         df["hold_avg"] = 0.0
-        df["p_mkt_std"] = 0.0
-        df["p_mkt_min"] = 0.0
-        df["p_mkt_max"] = 0.0
-        df["books_used_n"] = 0
     else:
-        base2 = ptrue_base_df.copy()
-        # normalize column names
-        if "p_true_mkt" in base2.columns and "p_mkt" not in base2.columns:
-            base2 = base2.rename(columns={"p_true_mkt": "p_mkt"})
-        keep_cols = [
-            "league",
-            "game",
-            "market_type",
-            "side",
-            "line",
-            "p_mkt",
-            "anchor_books_used",
-            "hold_avg",
-            "p_mkt_std",
-            "p_mkt_min",
-            "p_mkt_max",
-            "books_used_n",
-        ]
-        for c in keep_cols:
-            if c not in base2.columns:
-                base2[c] = 0.0 if c.startswith('p_') or c.endswith('_avg') else ""
+        base2 = base.rename(columns={"p_true_mkt": "p_true"})
         df = df.merge(
-            base2[keep_cols],
+            base2[["league", "game", "market_type", "side", "line", "p_true", "anchor_books_used", "hold_avg"]],
             on=["league", "game", "market_type", "side", "line"],
             how="left",
         )
-        df["p_mkt"] = pd.to_numeric(df["p_mkt"], errors="coerce").fillna(0.5).clip(0.001, 0.999)
-        df["p_true"] = df["p_mkt"].astype(float)
-        df["p_true_source"] = "mkt_novig"
+        df["p_true"] = df["p_true"].fillna(0.5)
+        df["p_true_source"] = df["p_true"].apply(lambda _: "mkt_novig")
 
-    # -------------------------
-    # Model upload overlay (pair-capped vs market + renormalized)
-    # -------------------------
-
-    df["cap_applied"] = False
-
-    if model_df is not None and not model_df.empty:
+    # override p_true with user model (uploaded) if present
+    if not model_df.empty:
         m = model_df.copy()
-
-        # Keep last row per key (league/game/market/side/line)
         m = m.drop_duplicates(subset=["league", "game", "market_type", "side", "line"], keep="last")
-
-        # Bring optional columns through if present
-        cols = ["league", "game", "market_type", "side", "line", "p_true"]
-        for c in ["confidence", "key_drivers", "news_flags", "catalyst", "notes"]:
-            if c in m.columns:
-                cols.append(c)
-        m = m[cols].rename(columns={"p_true": "p_model"})
-
         df = df.merge(
-            m,
+            m[["league", "game", "market_type", "side", "line", "p_true"]].rename(columns={"p_true": "p_true_model"}),
             on=["league", "game", "market_type", "side", "line"],
             how="left",
         )
+        has_model = df["p_true_model"].notna()
+        df.loc[has_model, "p_true"] = df.loc[has_model, "p_true_model"].astype(float)
+        df.loc[has_model, "p_true_source"] = "model_upload"
+        df.drop(columns=["p_true_model"], inplace=True)
 
-        has_model = df["p_model"].notna()
-        if has_model.any():
-            # Pair identifier: group the two sides of the same market+number together
-            def _pair_id(r: pd.Series) -> str:
-                mt = str(r["market_type"])
-                if mt == "moneyline_full_game":
-                    return f"{r['league']}|{r['game']}|{mt}|ML"
-                if mt == "total_full_game":
-                    return f"{r['league']}|{r['game']}|{mt}|{r['line']}"
-                # spread: pair -x.x with +x.x by ABS(line)
-                ln = str(r.get("line", ""))
-                ln_u = ln.upper().strip()
-                if ln_u == "PK":
-                    mag = 0.0
-                else:
-                    try:
-                        mag = abs(float(ln))
-                    except Exception:
-                        mag = ln
-                return f"{r['league']}|{r['game']}|{mt}|{mag}"
-
-            df.loc[has_model, "_pair_id"] = df.loc[has_model].apply(_pair_id, axis=1)
-
-            # Apply cap within each pair and renormalize to sum=1
-            for pid, g in df.loc[has_model].groupby("_pair_id", dropna=False):
-                idxs = g.index.tolist()
-                if len(idxs) < 2:
-                    # not enough info to renormalize; row-cap fallback
-                    for ix in idxs:
-                        p_model = float(df.at[ix, "p_model"])
-                        p_mkt = float(df.at[ix, "p_mkt"]) if not pd.isna(df.at[ix, "p_mkt"]) else 0.5
-                        cap = max(0.0, float(market_disagree_cap_pp)) / 100.0
-                        catalyst = str(df.at[ix, "catalyst"]) if "catalyst" in df.columns else ""
-                        catalyst = (catalyst or "").strip()
-                        if catalyst and catalyst.lower() not in ("nan", "none", ""):
-                            cap = min(float(market_disagree_cap_pp_max) / 100.0, cap * max(1.0, float(catalyst_cap_mult)))
-                        d = p_model - p_mkt
-                        if cap > 0 and abs(d) > cap:
-                            df.at[ix, "cap_applied"] = True
-                            p_model = p_mkt + (cap if d > 0 else -cap)
-                        df.at[ix, "p_true"] = float(clamp(p_model, 0.001, 0.999))
-                        df.at[ix, "p_true_source"] = "model_upload"
-                    continue
-
-                # pair-level catalyst (any side)
-                pair_has_catalyst = False
-                if "catalyst" in df.columns:
-                    for ix in idxs:
-                        c = str(df.at[ix, "catalyst"] or "").strip()
-                        if c and c.lower() not in ("nan", "none", ""):
-                            pair_has_catalyst = True
-                            break
-
-                cap = max(0.0, float(market_disagree_cap_pp)) / 100.0
-                if pair_has_catalyst:
-                    cap = min(float(market_disagree_cap_pp_max) / 100.0, cap * max(1.0, float(catalyst_cap_mult)))
-
-                # cap each side around its p_mkt
-                p_capped = []
-                cap_flags = []
-                for ix in idxs:
-                    p_model = float(df.at[ix, "p_model"])
-                    p_mkt = float(df.at[ix, "p_mkt"]) if not pd.isna(df.at[ix, "p_mkt"]) else 0.5
-                    d = p_model - p_mkt
-                    if cap > 0 and abs(d) > cap:
-                        cap_flags.append(True)
-                        p_capped.append(float(clamp(p_mkt + (cap if d > 0 else -cap), 0.001, 0.999)))
-                    else:
-                        cap_flags.append(False)
-                        p_capped.append(float(clamp(p_model, 0.001, 0.999)))
-
-                # renormalize
-                s = sum(p_capped)
-                if s <= 0:
-                    p_norm = [0.5 for _ in p_capped]
-                else:
-                    p_norm = [float(clamp(x / s, 0.001, 0.999)) for x in p_capped]
-
-                # apply back
-                for j, ix in enumerate(idxs):
-                    df.at[ix, "p_true"] = p_norm[j]
-                    df.at[ix, "cap_applied"] = bool(cap_flags[j])
-                    df.at[ix, "p_true_source"] = "model_upload"
-
-            # cleanup
-            if "_pair_id" in df.columns:
-                df.drop(columns=["_pair_id"], inplace=True)
-
-    # -------------------------
-    # Manual overrides + skips
-    # -------------------------
-
+    # apply manual overrides + skips
+    # We apply overrides on top of current df p_true; easiest: construct ptrue table with p_true_mkt
     ptrue_for_override = df[["league", "game", "market_type", "side", "line", "p_true"]].copy()
     ptrue_for_override = ptrue_for_override.rename(columns={"p_true": "p_true_mkt"})
-    ptrue_for_override = ptrue_for_override.drop_duplicates(
-        subset=["league", "game", "market_type", "side", "line"],
-        keep="first",
-    )
+    ptrue_for_override = ptrue_for_override.drop_duplicates(subset=["league", "game", "market_type", "side", "line"], keep="first")
     ptrue_for_override = apply_manual_overrides(ptrue_for_override, overrides_state)
 
     df = df.merge(
@@ -1908,9 +1402,6 @@ def compute_ev_board(
     df["skip"] = df["skip"].fillna(False)
     df["p_true"] = df["p_true_adj"].fillna(df["p_true"]).astype(float)
     df.drop(columns=["p_true_adj"], inplace=True)
-
-    # deltas
-    df["delta_vs_mkt_pp"] = (df["p_true"].astype(float) - df["p_mkt"].astype(float)) * 100.0
 
     # EV + Kelly
     df["odds_decimal"] = df["odds_american"].astype(float).apply(american_to_decimal)
@@ -1937,6 +1428,7 @@ def compute_ev_board(
 
     return (all_cand, plays)
 
+
 def build_best_entries(plays_df: pd.DataFrame) -> pd.DataFrame:
     if plays_df.empty:
         return plays_df
@@ -1944,93 +1436,6 @@ def build_best_entries(plays_df: pd.DataFrame) -> pd.DataFrame:
     gcols = ["league", "game", "market_type", "side", "line"]
     idx = plays_df.groupby(gcols)["ev_pct"].idxmax()
     return plays_df.loc[idx].sort_values(["ev_pct"], ascending=False).reset_index(drop=True)
-
-def build_best_bet_per_game(best_entries_df: pd.DataFrame) -> pd.DataFrame:
-    """Pick the single best bet across bet types for each game.
-
-    Input should already be "best entry per side" (one row per side/line) so we don't select
-    inferior duplicate books.
-    """
-    if best_entries_df is None or best_entries_df.empty:
-        return pd.DataFrame()
-
-    df = best_entries_df.copy()
-    # choose best EV per (league, game) across market types/sides
-    idx = df.groupby(["league", "game"], dropna=False)["ev_pct"].idxmax()
-    out = df.loc[idx].copy()
-    out = out.sort_values(["ev_pct"], ascending=False).reset_index(drop=True)
-    return out
-
-
-
-def build_market_consensus_table(all_cand_df: pd.DataFrame) -> pd.DataFrame:
-    """One row per game/market/number summarizing what the books agree on (p_mkt)."""
-    if all_cand_df is None or all_cand_df.empty:
-        return pd.DataFrame()
-
-    # Deduplicate per side/line (p_mkt/p_true are identical across books after joins)
-    uniq = all_cand_df.drop_duplicates(subset=["league", "game", "market_type", "side", "line"], keep="first").copy()
-
-    def pair_id_row(r: pd.Series) -> str:
-        mt = str(r.get("market_type", ""))
-        if mt == "moneyline_full_game":
-            return f"{r['league']}|{r['game']}|{mt}|ML"
-        if mt == "total_full_game":
-            return f"{r['league']}|{r['game']}|{mt}|{r.get('line','')}"
-        # spread: pair by abs(line)
-        ln = str(r.get("line", "")).strip()
-        ln_u = ln.upper()
-        if ln_u == "PK":
-            mag = 0.0
-        else:
-            try:
-                mag = abs(float(ln))
-            except Exception:
-                mag = ln
-        return f"{r['league']}|{r['game']}|{mt}|{mag}"
-
-    uniq["_pair_id"] = uniq.apply(pair_id_row, axis=1)
-
-    rows = []
-    for pid, g in uniq.groupby("_pair_id", dropna=False):
-        # need at least two sides to compare
-        if g.shape[0] < 2:
-            continue
-        # Market favorite (highest p_mkt)
-        g2 = g.copy()
-        g2["p_mkt"] = pd.to_numeric(g2.get("p_mkt"), errors="coerce").fillna(0.5)
-        g2["p_true"] = pd.to_numeric(g2.get("p_true"), errors="coerce").fillna(g2["p_mkt"])
-
-        fav_mkt = g2.loc[g2["p_mkt"].idxmax()]
-        dog_mkt = g2.loc[g2["p_mkt"].idxmin()]
-
-        fav_true = g2.loc[g2["p_true"].idxmax()]
-        dog_true = g2.loc[g2["p_true"].idxmin()]
-
-        mkt_gap_pp = (float(fav_mkt["p_mkt"]) - float(dog_mkt["p_mkt"])) * 100.0
-        true_gap_pp = (float(fav_true["p_true"]) - float(dog_true["p_true"])) * 100.0
-
-        rows.append({
-            "league": fav_mkt["league"],
-            "game": fav_mkt["game"],
-            "market_type": fav_mkt["market_type"],
-            "number": fav_mkt["line"],
-            "mkt_fav": fav_mkt["side"],
-            "mkt_fav_p": float(fav_mkt["p_mkt"]),
-            "mkt_gap_pp": mkt_gap_pp,
-            "books_used_n": fav_mkt.get("books_used_n", None),
-            "p_mkt_std": fav_mkt.get("p_mkt_std", None),
-            "model_fav": fav_true["side"],
-            "model_fav_p": float(fav_true["p_true"]),
-            "model_gap_pp": true_gap_pp,
-            "agree_fav": bool(str(fav_mkt["side"]) == str(fav_true["side"])),
-        })
-
-    out = pd.DataFrame(rows)
-    if not out.empty:
-        out = out.sort_values(["league", "game", "market_type"], ascending=True).reset_index(drop=True)
-    return out
-
 
 
 # =====================================================
@@ -2071,7 +1476,6 @@ def export_json_board(
         "meta": meta,
         "tables": {
             "best_entries": df_to_records(best_entries),
-            "best_bet_per_game": df_to_records(build_best_bet_per_game(best_entries)),
             "plays": df_to_records(plays),
             "all_candidates": df_to_records(all_candidates),
         },
@@ -2217,75 +1621,6 @@ def ui_sidebar_settings(defaults: Dict[str, Any]) -> Dict[str, Any]:
             step=5.0,
         )
     )
-    # Market disagreement cap (model vs market consensus)
-    market_disagree_cap_pp = float(
-        st.sidebar.number_input(
-            "Model vs market cap (pp)",
-            min_value=0.0,
-            max_value=20.0,
-            value=float(defaults.get("market_disagree_cap_pp", 6.0)),
-            step=0.5,
-            help="If your model upload differs from the market no-vig by more than this many percentage points, the app will shrink it back to this cap unless a catalyst is provided.",
-        )
-    )
-
-    catalyst_cap_mult = float(
-        st.sidebar.number_input(
-            "Catalyst cap multiplier",
-            min_value=1.0,
-            max_value=5.0,
-            value=float(defaults.get("catalyst_cap_mult", 2.0)),
-            step=0.25,
-            help="If your model row includes a catalyst (injury/news), cap is multiplied by this value (bounded by max cap).",
-        )
-    )
-
-    market_disagree_cap_pp_max = float(
-        st.sidebar.number_input(
-            "Max cap (pp)",
-            min_value=0.0,
-            max_value=25.0,
-            value=float(defaults.get("market_disagree_cap_pp_max", 12.0)),
-            step=0.5,
-        )
-    )
-
-
-    # Scrape window controls
-    try:
-        if CHICAGO_TZ is None:
-            _today_local = datetime.now().date()
-        else:
-            _today_local = datetime.now(CHICAGO_TZ).date()  # type: ignore[arg-type]
-    except Exception:
-        _today_local = datetime.now().date()
-
-    _scan_default = defaults.get("scan_date", "")
-    if _scan_default:
-        try:
-            _scan_dt = dtparser.parse(str(_scan_default))
-            _scan_date_default = _scan_dt.date()
-        except Exception:
-            _scan_date_default = _today_local
-    else:
-        _scan_date_default = _today_local
-
-    scan_date = st.sidebar.date_input(
-        "Scan date (local)",
-        value=_scan_date_default,
-        help="Used to filter the Covers odds index to games scheduled for this local date.",
-    )
-
-    exclude_started = st.sidebar.checkbox(
-        "Exclude games already started",
-        value=bool(defaults.get("exclude_started", True)),
-    )
-
-    include_unknown_start_time = st.sidebar.checkbox(
-        "Include games with unknown start times (not recommended)",
-        value=bool(defaults.get("include_unknown_start_time", False)),
-        help="If enabled, games with missing/unknown start times on the Covers index page will be included. Default is OFF to avoid pulling wrong-date games.",
-    )
 
     max_games = int(
         st.sidebar.number_input(
@@ -2315,19 +1650,23 @@ def ui_sidebar_settings(defaults: Dict[str, Any]) -> Dict[str, Any]:
         "min_ev_pct": min_ev_pct,
         "kelly_cap": kelly_cap,
         "max_age_min": max_age_min,
-        "market_disagree_cap_pp": market_disagree_cap_pp,
-        "catalyst_cap_mult": catalyst_cap_mult,
-        "market_disagree_cap_pp_max": market_disagree_cap_pp_max,
         "max_games": max_games,
         "sleep_s": sleep_s,
-        "scan_date": scan_date,
-        "exclude_started": exclude_started,
-        "include_unknown_start_time": include_unknown_start_time,
     }
 
 
-def ui_scrape(leagues: List[str], max_games: int, sleep_s: float, scan_date, exclude_started: bool, include_unknown_start_time: bool) -> None:
+def ui_scrape(leagues: List[str], max_games: int, sleep_s: float) -> None:
     st.subheader("1) Scrape odds from Covers")
+
+    # Show prior-run debug (persists across reruns)
+    if st.session_state.get("scrape_notice"):
+        st.success(st.session_state.get("scrape_notice"))
+        with st.expander("Scrape debug (per league)", expanded=False):
+            dbg = st.session_state.get("scrape_debug") or {}
+            if dbg:
+                st.json(dbg)
+            else:
+                st.write("(no debug)")
 
     cols = st.columns([1, 1, 2])
     with cols[0]:
@@ -2336,50 +1675,41 @@ def ui_scrape(leagues: List[str], max_games: int, sleep_s: float, scan_date, exc
         do_refresh = st.button("Reload from disk")
 
     if do_scrape:
+        # reset debug for this run
+        SCRAPE_DEBUG.clear()
+
         progress = st.progress(0)
         status = st.empty()
 
+        written = {}
         for i, lg in enumerate(leagues):
             status.write(f"Scraping {lg}...")
-            rows = scrape_covers_league(lg, max_games=max_games, sleep_s=sleep_s, scan_date_local=datetime.combine(scan_date, datetime.min.time()), exclude_started=exclude_started, include_unknown_start_time=include_unknown_start_time)
+            rows = scrape_covers_league(lg, max_games=max_games, sleep_s=sleep_s)
             write_odds_csv(rows, odds_csv_path(lg))
+            written[lg] = len(rows)
             progress.progress(int(((i + 1) / max(1, len(leagues))) * 100))
 
-        status.write("Done.")
-
-        with st.expander("Scrape debug (discovery/filter counts)", expanded=False):
-            if SCRAPE_DEBUG:
-                st.json(SCRAPE_DEBUG)
-            else:
-                st.write("No debug info. Click Scrape now first.")
+        # persist debug + notice and rerun so the app reloads odds from disk
+        st.session_state["scrape_debug"] = dict(SCRAPE_DEBUG)
+        st.session_state["scrape_notice"] = f"Scrape complete at {now_local_iso()}. Rows written: {written}"
+        st.rerun()
 
     if do_refresh:
         st.rerun()
-
-
 def ui_model_upload() -> None:
-    st.subheader("3) Upload model_predictions.csv (optional)")
+    st.subheader("2) Optional: upload your own model predictions (p_true)")
     st.markdown(
         """
-Upload a CSV with (minimum) columns:
+Upload a CSV with columns:
 - `league, game, market_type, side, line, p_true`
 
-Optional columns (carried through to the EV board):
-- `confidence` (0..1), `catalyst`, `key_drivers`, `news_flags`, `notes`
-
-Rules
+Rules:
 - `p_true` is 0..1
 - `game` must match Covers format: `Away @ Home`
 - `market_type` is one of: `moneyline_full_game`, `spread_full_game`, `total_full_game`
-- `line` must match the canonical line used by the app:
-  - moneyline: `ML`
-  - totals: exact total number (e.g., `46.5`)
-  - spreads: the exact signed line for that **side** (e.g., `-3.5` for favorite, `+3.5` for dog)
+- `line` must match the canonical line used (ML / exact total / exact spread sign for that side)
 
-How the app uses this
-- The app starts from **market consensus** `p_mkt` (no-vig, from your anchor books).
-- If your CSV provides `p_true`, it replaces `p_mkt` (subject to the disagreement cap unless you provide a `catalyst`).
-- Manual overrides (next tab) apply **after** the upload.
+If you upload this, it overrides market no-vig p_true for matching rows.
         """
     )
 
@@ -2389,197 +1719,6 @@ How the app uses this
         with open(model_upload_path(), "wb") as f:
             f.write(content)
         st.success("Saved model predictions.")
-
-
-
-def _best_row_by_decimal(group: pd.DataFrame) -> pd.Series:
-    # For both favorites and dogs, higher decimal is always the best price for the bettor.
-    idx = group["odds_decimal"].astype(float).idxmax()
-    return group.loc[idx]
-
-
-def build_slate_payload(
-    odds_df: pd.DataFrame,
-    canonical_lines_df: pd.DataFrame,
-    p_mkt_df: pd.DataFrame,
-    settings: Dict[str, Any],
-) -> Dict[str, Any]:
-    """Build a compact JSON payload for the current slate.
-
-    This is designed to be pasted into an LLM prompt so it can output `model_predictions.csv`.
-    """
-    import json
-    from datetime import datetime
-
-    if odds_df.empty or canonical_lines_df.empty:
-        return {}
-
-    markets = settings.get("markets", [])
-    anchor_books = settings.get("anchor_books", [])
-
-    odds_can = filter_to_canonical_lines(odds_df, canonical_lines_df, markets=markets)
-    if odds_can.empty:
-        return {}
-
-    # Best odds per key
-    key_cols = ["league", "game", "market_type", "side", "line"]
-    best_rows = (
-        odds_can.groupby(key_cols, dropna=False)
-        .apply(_best_row_by_decimal)
-        .reset_index(drop=True)
-    )
-
-    # Merge market consensus + dispersion
-    if not p_mkt_df.empty:
-        best_rows = best_rows.merge(
-            p_mkt_df,
-            on=["league", "game", "market_type", "side", "line"],
-            how="left",
-        )
-
-    # Build slate
-    now = now_local_dt()
-    meta = {
-        "generated_at_local": now.replace(microsecond=0).isoformat(),
-        "scan_date_local": str(settings.get("scan_date")),
-        "leagues": settings.get("leagues", []),
-        "markets": settings.get("markets", []),
-        "anchor_books": list(anchor_books),
-        "source": "Covers", 
-        "notes": {
-            "p_mkt": "No-vig market consensus from anchor books (Covers).",
-            "best_odds": "Best available price across books in this slate, per side/line.",
-        },
-    }
-
-    games = []
-    for (league, game), gdf in best_rows.groupby(["league", "game"], dropna=False):
-        game_entry = {
-            "league": str(league),
-            "game": str(game),
-            "start_time_local": "",
-            "markets": [],
-        }
-        # start time: take the earliest non-empty timestamp across markets
-        stimes = gdf.get("start_time", pd.Series([], dtype=str)).astype(str)
-        stimes = [s for s in stimes.tolist() if s and s.lower() != 'nan']
-        if stimes:
-            game_entry["start_time_local"] = sorted(stimes)[0]
-
-        for mkt, mdf in gdf.groupby(["market_type"], dropna=False):
-            market_entry = {
-                "market_type": str(mkt),
-                "canonical_line": "",
-                "sides": [],
-            }
-            # determine canonical line from canonical_lines_df
-            sub = canonical_lines_df[(canonical_lines_df["league"] == league) & (canonical_lines_df["game"] == game) & (canonical_lines_df["market_type"] == mkt)]
-            if not sub.empty:
-                market_entry["canonical_line"] = str(sub.iloc[0]["canonical_line"])
-
-            for _, r in mdf.iterrows():
-                side_entry = {
-                    "side": str(r.get("side")),
-                    "line": str(r.get("line")),
-                    "best_book": str(r.get("book")),
-                    "best_odds_american": int(r.get("odds_american")),
-                    "best_odds_decimal": float(r.get("odds_decimal")),
-                    "p_mkt": float(r.get("p_mkt")) if pd.notna(r.get("p_mkt")) else None,
-                    "p_mkt_std": float(r.get("p_mkt_std")) if pd.notna(r.get("p_mkt_std")) else None,
-                    "p_mkt_min": float(r.get("p_mkt_min")) if pd.notna(r.get("p_mkt_min")) else None,
-                    "p_mkt_max": float(r.get("p_mkt_max")) if pd.notna(r.get("p_mkt_max")) else None,
-                    "anchor_books_used": r.get("anchor_books_used"),
-                    "hold_avg": float(r.get("hold_avg")) if pd.notna(r.get("hold_avg")) else None,
-                }
-                market_entry["sides"].append(side_entry)
-
-            game_entry["markets"].append(market_entry)
-
-        games.append(game_entry)
-
-    return {"meta": meta, "games": games}
-
-
-def build_model_prompt(slate_payload: Dict[str, Any], settings: Dict[str, Any]) -> str:
-    import json
-
-    cap_pp = float(settings.get("market_disagree_cap_pp", 6.0))
-    cap_max_pp = float(settings.get("market_disagree_cap_pp_max", 12.0))
-    ladder = "For spread/total: also output a small line ladder at canonical line plus +/-0.5 and +/-1.0 (if you can)."
-
-    schema = (
-        "league,game,market_type,side,line,p_true,confidence,catalyst,key_drivers,news_flags,notes\n"
-        "- p_true is 0..1\n"
-        "- confidence is 0..1 (optional)\n"
-        "- catalyst is short text if your model intentionally departs from market (injury/news/etc)\n"
-        "- key_drivers/news_flags/notes are short text (optional)\n"
-    )
-
-    payload_json = json.dumps(slate_payload, indent=2)
-
-    prompt = f"""You are Sports Model Bot. Use the slate JSON below (market consensus + best odds per side/line) and produce ONLY a CSV for upload into my Streamlit app.
-
-GOAL
-- For each game/market/side/line in the slate, estimate p_true using the SMB workflow:
-  1) Start from market no-vig consensus p_mkt as the prior.
-  2) Adjust using team form/trends, injuries/news, rest/travel, matchup factors, and any other relevant signals.
-  3) Be conservative: unless there is a clear catalyst, cap disagreement vs p_mkt to +/- {cap_pp:.1f} percentage points.
-  4) If there IS a catalyst, you may exceed that cap, but stay within +/- {cap_max_pp:.1f} pp and populate the `catalyst` column.
-  5) {ladder}
-
-OUTPUT RULES (STRICT)
-- Output ONLY CSV text. No commentary, no markdown.
-- Use this header exactly (you may leave optional text columns blank):
-{schema}
-- Include at least one row for every side/line that appears in the slate JSON.
-- Use the same `game`, `market_type`, `side`, and `line` strings as shown in the slate JSON.
-
-SLATE_JSON
-{payload_json}
-"""
-
-    return prompt
-
-
-def ui_prompt_builder(odds_df: pd.DataFrame, settings: Dict[str, Any]) -> None:
-    st.subheader("2) Prompt builder (paste into ChatGPT to produce model_predictions.csv)")
-
-    if odds_df.empty:
-        st.info("No odds loaded yet. Scrape first.")
-        return
-
-    markets = settings["markets"]
-    anchor_books = settings["anchor_books"]
-
-    canonical_lines_df = build_canonical_lines(odds_df, anchor_books=anchor_books, markets=markets)
-    odds_can = filter_to_canonical_lines(odds_df, canonical_lines_df, markets=markets)
-    p_mkt_df = build_market_anchor_ptrue(odds_can, anchor_books=anchor_books)
-
-    slate_payload = build_slate_payload(odds_df, canonical_lines_df, p_mkt_df, settings)
-    prompt = build_model_prompt(slate_payload, settings)
-
-    st.markdown("Paste this into ChatGPT. Then upload the returned CSV in the next tab.")
-    st.text_area("Prompt", value=prompt, height=420)
-
-    # Download slate JSON
-    if slate_payload:
-        import json
-        st.download_button(
-            "Download slate JSON",
-            data=json.dumps(slate_payload, indent=2).encode("utf-8"),
-            file_name="smb_slate.json",
-            mime="application/json",
-        )
-
-    with st.expander("What the app will do with your CSV", expanded=False):
-        st.markdown(
-            """
-- The app computes **market consensus p_mkt** (no-vig) from your anchor books.
-- Your uploaded `p_true` becomes the app’s probability estimate (subject to the disagreement cap unless you provide a catalyst).
-- Then it computes **EV%** and **Half-Kelly stakes** per sportsbook entry, ranks best books, and prints an EV board.
-- Manual overrides (delta_pp / absolute) apply AFTER the upload.
-            """
-        )
 
 
 def ui_manual_overrides(odds_df: pd.DataFrame, canonical_lines_df: pd.DataFrame) -> None:
@@ -2696,7 +1835,7 @@ def ui_manual_overrides(odds_df: pd.DataFrame, canonical_lines_df: pd.DataFrame)
         for k in s.keys():
             rows.append({"type": "skip", "key": k, "mode": "", "value": ""})
         if rows:
-            st.dataframe(pd.DataFrame(rows), width="stretch")
+            st.dataframe(pd.DataFrame(rows), use_container_width=True)
         else:
             st.write("(none)")
 
@@ -2737,27 +1876,14 @@ def ui_ev_board(
         min_ev_pct=settings["min_ev_pct"],
         kelly_cap=settings["kelly_cap"],
         max_age_min=settings["max_age_min"],
-        market_disagree_cap_pp=settings.get("market_disagree_cap_pp", 6.0),
-        catalyst_cap_mult=settings.get("catalyst_cap_mult", 2.0),
-        market_disagree_cap_pp_max=settings.get("market_disagree_cap_pp_max", 12.0),
     )
 
     best = build_best_entries(plays)
-
-    with st.expander("Market consensus (what books agree on)", expanded=False):
-        cons = build_market_consensus_table(all_cand)
-        if cons.empty:
-            st.write("(none)")
-        else:
-            st.dataframe(cons, width="stretch")
 
     st.markdown("**Best entries (one per side) — sorted by EV%**")
     if best.empty:
         st.warning("No +EV plays that pass the current gates.")
     else:
-        # Optional model metadata columns
-        optional_cols = [c for c in ["confidence", "catalyst", "key_drivers", "news_flags", "notes"] if c in best.columns]
-
         show_cols = [
             "league",
             "game",
@@ -2766,31 +1892,19 @@ def ui_ev_board(
             "line",
             "book",
             "odds_american",
-            "p_mkt",
             "p_true",
-            "delta_vs_mkt_pp",
             "p_book",
             "ev_pct",
             "edge_pp",
-            "cap_applied",
-            "p_true_source",
-            "p_mkt_std",
-            "p_mkt_min",
-            "p_mkt_max",
-            "anchor_books_used",
-            "hold_avg",
             "kelly_half",
             "stake_usd",
             "timestamp",
             "age_min",
-        ] + optional_cols
-
-        st.dataframe(best[show_cols], width="stretch")
-
-        st.markdown("**Best bet per game (across bet types) — highest EV%**")
-        best_game = build_best_bet_per_game(best)
-        if not best_game.empty:
-            st.dataframe(best_game[show_cols], width="stretch")
+            "p_true_source",
+            "anchor_books_used",
+            "hold_avg",
+        ]
+        st.dataframe(best[show_cols], use_container_width=True)
 
     with st.expander("All candidates (including fails)", expanded=False):
         if all_cand.empty:
@@ -2811,7 +1925,7 @@ def ui_ev_board(
                 "timestamp",
                 "age_min",
             ]
-            st.dataframe(all_cand[show_cols2], width="stretch")
+            st.dataframe(all_cand[show_cols2], use_container_width=True)
 
     # export section
     st.subheader("5) Export")
@@ -2831,9 +1945,6 @@ def ui_ev_board(
             "min_ev_pct": settings["min_ev_pct"],
             "kelly_cap": settings["kelly_cap"],
             "max_age_min": settings["max_age_min"],
-        "market_disagree_cap_pp": settings.get("market_disagree_cap_pp", 6.0),
-        "catalyst_cap_mult": settings.get("catalyst_cap_mult", 2.0),
-        "market_disagree_cap_pp_max": settings.get("market_disagree_cap_pp_max", 12.0),
         }
         json_out = os.path.join(EXPORT_DIR, f"ev_board_{export_tag}.json")
         compat_out = os.path.join(EXPORT_DIR, f"ev_board_{export_tag}_compat.csv")
@@ -2862,68 +1973,14 @@ def ui_data_overview(odds_df: pd.DataFrame) -> None:
 
     # by league
     st.markdown("**Rows by league**")
-    st.dataframe(odds_df.groupby("league").size().reset_index(name="rows"), width="stretch")
+    st.dataframe(odds_df.groupby("league").size().reset_index(name="rows"), use_container_width=True)
 
     st.markdown("**Rows by book**")
-    st.dataframe(odds_df.groupby("book").size().reset_index(name="rows").sort_values("rows", ascending=False), width="stretch")
+    st.dataframe(odds_df.groupby("book").size().reset_index(name="rows").sort_values("rows", ascending=False), use_container_width=True)
 
 
-
-
-def ui_export_files(odds_df: pd.DataFrame) -> None:
-    st.subheader("6) Export / Files")
-
-    st.markdown("""
-This tab is for pulling files out of the app (odds CSVs, model CSV, overrides JSON, and exported boards).
-""")
-
-    # State files
-    st.markdown("**State files**")
-    state_files = [
-        ("settings.json", settings_path()),
-        ("manual_overrides.json", overrides_path()),
-        ("model_predictions.csv", model_upload_path()),
-    ]
-    for label, p in state_files:
-        if os.path.exists(p):
-            with open(p, "rb") as f:
-                st.download_button(f"Download {label}", f, file_name=os.path.basename(p))
-            st.caption(p)
-        else:
-            st.write(f"{label}: (missing)")
-
-    st.divider()
-
-    st.markdown("**Odds CSVs (per league)**")
-    for lg in sorted(LEAGUE_CONFIGS.keys()):
-        p = odds_csv_path(lg)
-        if os.path.exists(p):
-            with open(p, "rb") as f:
-                st.download_button(f"Download {lg} odds CSV", f, file_name=os.path.basename(p))
-            st.caption(p)
-
-    st.divider()
-
-    st.markdown("**Exported boards**")
-    if not os.path.isdir(EXPORT_DIR):
-        st.write("(no exports directory)")
-    else:
-        files = sorted([fn for fn in os.listdir(EXPORT_DIR) if fn.lower().endswith((".json", ".csv"))])
-        if not files:
-            st.write("(no exported boards yet)")
-        else:
-            sel = st.selectbox("Choose an export to download", options=files)
-            p = os.path.join(EXPORT_DIR, sel)
-            with open(p, "rb") as f:
-                st.download_button("Download selected export", f, file_name=os.path.basename(p))
-            st.caption(p)
-
-    st.divider()
-
-    st.markdown("**Data overview (current odds loaded)**")
-    ui_data_overview(odds_df)
 def main() -> None:
-    st.set_page_config(page_title="SMB V1.2", layout="wide")
+    st.set_page_config(page_title="SMB V1", layout="wide")
 
     ui_explain_scripts()
 
@@ -2939,63 +1996,43 @@ def main() -> None:
         "min_ev_pct": settings["min_ev_pct"],
         "kelly_cap": settings["kelly_cap"],
         "max_age_min": settings["max_age_min"],
-        "market_disagree_cap_pp": settings.get("market_disagree_cap_pp", 6.0),
-        "catalyst_cap_mult": settings.get("catalyst_cap_mult", 2.0),
-        "market_disagree_cap_pp_max": settings.get("market_disagree_cap_pp_max", 12.0),
         "max_games": settings["max_games"],
         "sleep_s": settings["sleep_s"],
-        "scan_date": str(settings["scan_date"]),
-        "exclude_started": bool(settings["exclude_started"]),
-        "include_unknown_start_time": bool(settings["include_unknown_start_time"]),
-
     })
 
     # load odds
     odds_df = load_all_odds(settings["leagues"]) if settings["leagues"] else pd.DataFrame()
 
     tabs = st.tabs([
-        "1) Scrape + Load Odds",
-        "2) Prompt Builder",
-        "3) Upload Model",
-        "4) Manual Overrides",
-        "5) EV Board",
-        "6) Export / Files",
+        "Scrape",
+        "Model Upload",
+        "Manual Overrides",
+        "EV Board",
+        "Data",
     ])
 
     with tabs[0]:
-        ui_scrape(
-            settings["leagues"],
-            max_games=settings["max_games"],
-            sleep_s=settings["sleep_s"],
-            scan_date=settings["scan_date"],
-            exclude_started=settings["exclude_started"],
-            include_unknown_start_time=settings["include_unknown_start_time"],
-        )
-        st.caption(f"Odds files written under: {DATA_DIR}")
-        if not odds_df.empty:
-            st.dataframe(odds_df.head(200), width="stretch")
+        ui_scrape(settings["leagues"], max_games=settings["max_games"], sleep_s=settings["sleep_s"])
+        st.caption(f"Files written under: {DATA_DIR}")
 
     with tabs[1]:
-        ui_prompt_builder(odds_df, settings)
-
-    with tabs[2]:
         ui_model_upload()
         if os.path.exists(model_upload_path()):
             st.caption(f"Saved to: {model_upload_path()}")
             md = read_model_csv(model_upload_path())
             st.write(f"Rows in model file: {len(md):,}")
-            st.dataframe(md.head(200), width="stretch")
+            st.dataframe(md.head(50), use_container_width=True)
 
-    with tabs[3]:
+    with tabs[2]:
         canonical_lines_df = build_canonical_lines(odds_df, settings["anchor_books"], settings["markets"]) if not odds_df.empty else pd.DataFrame()
         ui_manual_overrides(odds_df, canonical_lines_df)
         st.caption(f"Overrides stored at: {overrides_path()}")
 
-    with tabs[4]:
+    with tabs[3]:
         ui_ev_board(odds_df, settings)
 
-    with tabs[5]:
-        ui_export_files(odds_df)
+    with tabs[4]:
+        ui_data_overview(odds_df)
 
 
 if __name__ == "__main__":
