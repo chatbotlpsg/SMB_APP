@@ -1,0 +1,292 @@
+{
+  "NBA": {
+    "notes": "Model expects ORtg/DRtg and pace. If pace is missing, model still runs with higher variance.",
+    "sources": [
+      {
+        "name": "NBA Stats Glossary (definitions)",
+        "url": "https://www.nba.com/stats/help/glossary"
+      },
+      {
+        "name": "Basketball-Reference Team Ratings (table)",
+        "url": "https://www.basketball-reference.com/leagues/NBA_{season}_ratings.html"
+      },
+      {
+        "name": "Basketball-Reference League Summary (team misc stats)",
+        "url": "https://www.basketball-reference.com/leagues/NBA_{season}.html"
+      },
+      {
+        "name": "Covers NBA odds matchups",
+        "url": "https://www.covers.com/sport/basketball/nba/odds"
+      }
+    ],
+    "team_stats": [
+      {
+        "name": "Basketball-Reference Team Ratings",
+        "type": "table",
+        "url": "https://www.basketball-reference.com/leagues/NBA_{season}_ratings.html",
+        "table_index": 0,
+        "team_col": "Team",
+        "column_map": {
+          "win_pct": "W/L%",
+          "offense_rating": "ORtg",
+          "defense_rating": "DRtg",
+          "pace": "Pace"
+        }
+      },
+      {
+        "name": "Basketball-Reference Team Misc Stats",
+        "type": "table",
+        "url": "https://www.basketball-reference.com/leagues/NBA_{season}.html",
+        "table_id": "team_misc",
+        "table_index": 0,
+        "team_col": "Team",
+        "column_map": {
+          "pace": "Pace"
+        }
+      }
+    ],
+    "injuries": [
+      {
+        "name": "ESPN NBA Injuries",
+        "type": "espn_injuries",
+        "url": "https://www.espn.com/nba/injuries"
+      }
+    ],
+    "odds": [],
+    "sportsbooks": []
+  },
+  "NCAAB": {
+    "notes": "Model expects ORtg/DRtg and Pace (tempo).",
+    "sources": [
+      {
+        "name": "KenPom Ratings Glossary (definitions)",
+        "url": "https://kenpom.com/blog/ratings-glossary/"
+      },
+      {
+        "name": "Sports-Reference CBB School Stats (table)",
+        "url": "https://www.sports-reference.com/cbb/seasons/men/{season}-school-stats.html"
+      },
+      {
+        "name": "Covers NCAAB odds matchups",
+        "url": "https://www.covers.com/sport/basketball/ncaab/odds"
+      }
+    ],
+    "team_stats": [
+      {
+        "name": "Sports-Reference CBB School Pages (advanced team stats)",
+        "type": "sportsref_cbb_school",
+        "url": "https://www.sports-reference.com/cbb/schools/"
+      },
+      {
+        "name": "Sports-Reference CBB School Stats",
+        "type": "table",
+        "url": "https://www.sports-reference.com/cbb/seasons/men/{season}-school-stats.html",
+        "table_index": 0,
+        "team_col": "School",
+        "column_map": {
+          "win_pct": "W-L%",
+          "offense_rating": "ORtg",
+          "defense_rating": "DRtg",
+          "pace": "Pace"
+        }
+      },
+      {
+        "name": "Sport-Reference CBB School Stats (mirror)",
+        "type": "table",
+        "url": "https://www.sport-reference.com/cbb/seasons/men/{season}-school-stats.html",
+        "table_index": 0,
+        "team_col": "School",
+        "column_map": {
+          "win_pct": "W-L%",
+          "offense_rating": "ORtg",
+          "defense_rating": "DRtg",
+          "pace": "Pace"
+        }
+      }
+    ],
+    "injuries": [
+      {
+        "name": "ESPN NCAAB Injuries",
+        "type": "espn_injuries",
+        "url": "https://www.espn.com/ncb/injuries/index.html"
+      }
+    ],
+    "odds": [],
+    "sportsbooks": []
+  },
+  "NHL": {
+    "notes": "Model expects GF/G and GA/G (goals for/against per game).",
+    "sources": [
+      {
+        "name": "Evolving Hockey Glossary (xG definitions)",
+        "url": "https://evolving-hockey.com/glossary/"
+      },
+      {
+        "name": "Hockey-Reference League Summary (table)",
+        "url": "https://www.hockey-reference.com/leagues/NHL_{season}.html"
+      },
+      {
+        "name": "Covers NHL odds matchups",
+        "url": "https://www.covers.com/sport/hockey/nhl/odds"
+      }
+    ],
+    "team_stats": [
+      {
+        "name": "Hockey-Reference League Summary",
+        "type": "table",
+        "url": "https://www.hockey-reference.com/leagues/NHL_{season}.html",
+        "table_index": 0,
+        "team_col": "Tm",
+        "column_map": {
+          "win_pct": "PTS%",
+          "offense_rating": "GF/G",
+          "defense_rating": "GA/G"
+        }
+      }
+    ],
+    "injuries": [
+      {
+        "name": "ESPN NHL Injuries",
+        "type": "espn_injuries",
+        "url": "https://www.espn.com/nhl/injuries"
+      }
+    ],
+    "odds": [],
+    "sportsbooks": []
+  },
+  "MLB": {
+    "notes": "Model expects runs scored and allowed per game (R/G, RA/G).",
+    "sources": [
+      {
+        "name": "MLB Glossary - FIP",
+        "url": "https://www.mlb.com/glossary/advanced-stats/fielding-independent-pitching"
+      },
+      {
+        "name": "Baseball-Reference MLB Team Statistics (table)",
+        "url": "https://aws.baseball-reference.com/leagues/majors/{season}.shtml"
+      },
+      {
+        "name": "Covers MLB odds matchups",
+        "url": "https://www.covers.com/sport/baseball/mlb/odds"
+      }
+    ],
+    "team_stats": [
+      {
+        "name": "Baseball-Reference MLB Team Statistics",
+        "type": "table",
+        "url": "https://aws.baseball-reference.com/leagues/majors/{season}.shtml",
+        "table_index": 0,
+        "team_col": "Tm",
+        "column_map": {
+          "win_pct": "W-L%",
+          "offense_rating": "R/G",
+          "defense_rating": "RA/G"
+        }
+      }
+    ],
+    "injuries": [
+      {
+        "name": "ESPN MLB Injuries",
+        "type": "espn_injuries",
+        "url": "https://www.espn.com/mlb/injuries"
+      }
+    ],
+    "odds": [],
+    "sportsbooks": []
+  },
+  "NFL": {
+    "notes": "Model expects PF/PA (points for/against) and pace (seconds per play) when available.",
+    "sources": [
+      {
+        "name": "nflfastR EPA Data Dictionary",
+        "url": "https://www.nflfastr.com/articles/beginners_guide.html"
+      },
+      {
+        "name": "SharpFootball - Seconds per play",
+        "url": "https://www.sharpfootballanalysis.com/analysis/pace-of-play/"
+      },
+      {
+        "name": "Pro-Football-Reference Team Stats (table)",
+        "url": "https://www.pro-football-reference.com/years/{season}/index.htm"
+      },
+      {
+        "name": "Covers NFL odds matchups",
+        "url": "https://www.covers.com/sport/football/nfl/odds"
+      }
+    ],
+      "team_stats": [
+        {
+          "name": "ESPN NFL Standings API",
+          "type": "espn_api_standings",
+          "url": "https://site.web.api.espn.com/apis/v2/sports/football/nfl/standings"
+        }
+      ],
+    "injuries": [
+      {
+        "name": "ESPN NFL Injuries",
+        "type": "espn_injuries",
+        "url": "https://www.espn.com/nfl/injuries"
+      }
+    ],
+    "odds": [],
+    "sportsbooks": []
+  },
+  "UFC": {
+    "notes": "Model expects SigStr LpM, SigStr Absorbed LpM, and TD Avg per 15 minutes. No reliable public injury feed configured.",
+    "sources": [
+      {
+        "name": "UFC Stats Data Dictionary",
+        "url": "https://tamaszilagyi.com/ufc.stats/articles/ufc.stats.html"
+      },
+      {
+        "name": "UFC Stats - Fighters",
+        "url": "http://ufcstats.com/statistics/fighters"
+      },
+      {
+        "name": "Covers UFC odds matchups",
+        "url": "https://www.covers.com/sport/mma/ufc/odds"
+      }
+    ],
+    "team_stats": [
+      {
+        "name": "UFC Stats - Fighter Details",
+        "type": "ufcstats_fighter",
+        "url": "http://ufcstats.com/fighter-details/{fighter_id}",
+        "selectors": {
+          "offense_rating": "li:contains(\"SLpM\") + i",
+          "defense_rating": "li:contains(\"SApM\") + i",
+          "pace": "li:contains(\"TD Avg\") + i"
+        }
+      }
+    ],
+    "injuries": [],
+    "odds": [],
+    "sportsbooks": []
+  },
+  "WTA": {
+    "notes": "Model expects Hold% (service games won) and Return% (return games won). No reliable public injury feed configured.",
+    "sources": [
+      {
+        "name": "WTA Stats",
+        "url": "https://www.wtatennis.com/stats"
+      },
+      {
+        "name": "Covers WTA odds matchups",
+        "url": "https://www.covers.com/sport/tennis/wta/odds"
+      }
+    ],
+    "team_stats": [
+      {
+        "name": "WTA Player Stats",
+        "url": "https://www.wtatennis.com/player/{team}",
+        "selectors": {
+          "offense_rating": ".stat__item:contains(\"Service Games Won\") .stat__number",
+          "defense_rating": ".stat__item:contains(\"Return Games Won\") .stat__number"
+        }
+      }
+    ],
+    "injuries": [],
+    "odds": [],
+    "sportsbooks": []
+  }
+}
